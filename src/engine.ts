@@ -572,6 +572,37 @@ async function cancelRequestedCached(): Promise<boolean> {
 }
 
 /**
+ * An archive whose copy is already in trash was fully processed: the crash or
+ * skip landed between trash() and the done-UPDATE. Finalize it as done so no
+ * re-queue path resurrects it. Returns true when it settled the archive.
+ */
+async function settleArchiveIfInTrash(
+  archiveId: number,
+  rel: string,
+  rc: Rclone,
+  trash: string,
+  logLine: string,
+): Promise<boolean> {
+  if (!isSafeRel(rel)) return false;
+  let hit = false;
+  try {
+    hit = await rc.existsPath(`${trash}/${rel}`);
+  } catch {
+    hit = false;
+  }
+  if (!hit) return false;
+  await store.run(
+    "UPDATE archives SET status='done', error_kind=NULL, updated_at=? WHERE id=?",
+    [now(), archiveId],
+  );
+  await insertLogLines(
+    { scope: "archive", refId: archiveId, kind: "extract" },
+    [logLine],
+  ).catch(() => {});
+  return true;
+}
+
+/**
  * Archives whose trash copy exists were fully processed. The crash happened
  * between trash() and the done-UPDATE. Finalize them as done instead of
  * re-queueing into a permanent extract failure. Only ever called with the
@@ -585,36 +616,27 @@ async function settleTrashMovedArchives(ids: number[]): Promise<number> {
     ids,
   );
   if (rows.length === 0) return 0;
-  let rc: Rclone | null = null;
   const trash = parseTrashSubdir((await getSetting("trash_subdir", TRASH)) ?? TRASH);
-  if (trash) {
-    try {
-      rc = await Rclone.fromSettings();
-    } catch {
-      rc = null; // remote unreachable; fall back to plain re-queue
-    }
+  if (!trash) return 0;
+  let rc: Rclone;
+  try {
+    rc = await Rclone.fromSettings();
+  } catch {
+    return 0; // remote unreachable; fall back to plain re-queue
   }
-  if (!rc) return 0;
   let settled = 0;
   for (const row of rows) {
-    const rel = String(row.path);
-    if (!isSafeRel(rel)) continue;
-    let hit = false;
-    try {
-      hit = await rc.existsPath(`${trash}/${rel}`);
-    } catch {
-      hit = false;
+    if (
+      await settleArchiveIfInTrash(
+        Number(row.id),
+        String(row.path),
+        rc,
+        trash,
+        "recovered: archive was already moved to trash; finalized as done",
+      )
+    ) {
+      settled++;
     }
-    if (!hit) continue;
-    await store.run(
-      "UPDATE archives SET status='done', error_kind=NULL, updated_at=? WHERE id=?",
-      [now(), row.id],
-    );
-    await insertLogLines(
-      { scope: "archive", refId: Number(row.id), kind: "extract" },
-      ["recovered: archive was already moved to trash; finalized as done"],
-    ).catch(() => {});
-    settled++;
   }
   return settled;
 }
@@ -724,6 +746,20 @@ export async function recoverStale(
     }
   }
   return n;
+}
+
+/**
+ * Shutdown path for this process's in-flight run. Point its heartbeat at the
+ * epoch so recoverStale treats our own run as stale instead of a live peer,
+ * then close it as killed and settle its archives. Boot checks are untouched.
+ */
+export async function finalizeCurrentRun(reason: string): Promise<number> {
+  await store.run(
+    "UPDATE runs SET last_touch_at=? WHERE id=? AND finished_at IS NULL",
+    [new Date(0).toISOString(), engineState.runId],
+  );
+  const resume = (await getSetting("resume", "1")) === "1";
+  return recoverStale(resume, reason, -1, true);
 }
 
 export async function runEngine(): Promise<void> {
@@ -1322,8 +1358,13 @@ export async function runEngine(): Promise<void> {
       for (const job of engineState.jobs.values()) {
         if (job.status !== "queued" || job.queueSkipped) continue;
         const pred = predecessors.get(job.id) ?? null;
-        if (pred !== null && !isTerminal(engineState.jobs.get(pred)?.status ?? "queued")) {
-          continue;
+        if (pred !== null) {
+          const predJob = engineState.jobs.get(pred);
+          // A skipped predecessor is out of this run for good; do not let it
+          // hold back the rest of its group.
+          if (predJob?.queueSkipped !== true && !isTerminal(predJob?.status ?? "queued")) {
+            continue;
+          }
         }
         // Claim atomically: the worker awaits a DB read right after this, so
         // the status must change now or another worker takes the same job.
@@ -1449,6 +1490,7 @@ export async function runEngine(): Promise<void> {
         if (rclonexRc) rclonexRc.stage = label;
       };
       let result: "done" | "failed" | "skipped" = "failed";
+      let settledInTrash = false;
       // The resume tree is kept across retries and cooldowns: a re-run after
       // a cooldown reuses what was already extracted. It is removed only on a
       // terminal outcome that cannot benefit from it, never between attempts.
@@ -1715,22 +1757,34 @@ export async function runEngine(): Promise<void> {
         }
       } catch (e) {
         if (e instanceof ArchiveSkipRequested) {
-          // User skip or hard stop: put the archive back in the queue (like a
-          // force-stop) and count it as skipped for this run. Done and skipped
-          // rows are never resurrected.
+          // User skip or hard stop normally re-queues. A trash copy means the
+          // archive already finished, so finalize it instead of resurrecting.
           await purgeTmp(engineState.forceStop ? "hard stop" : "skip request");
           job.skipArchive = false; // consumed by this archive
-          await store.run(
-            "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=? AND status NOT IN ('done','skipped')",
-            [now(), row.id],
+          settledInTrash = await settleArchiveIfInTrash(
+            row.id,
+            rel,
+            rc,
+            trashSubdir,
+            "archive already in trash; finalized as done",
           );
-          await markRunTouch(Number(row.id), runRowId);
-          if (engineState.forceStop) {
-            logger.info(`hard stop. Re-queued ${rel}`);
-          } else {
-            warn(`skipped by user (re-queued): ${rel}`);
+          if (!settledInTrash) {
+            await store.run(
+              "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=? AND status NOT IN ('done','skipped')",
+              [now(), row.id],
+            );
           }
-          result = "skipped";
+          await markRunTouch(Number(row.id), runRowId);
+          if (settledInTrash) {
+            result = "done";
+          } else {
+            if (engineState.forceStop) {
+              logger.info(`hard stop. Re-queued ${rel}`);
+            } else {
+              warn(`skipped by user (re-queued): ${rel}`);
+            }
+            result = "skipped";
+          }
         } else {
         await purgeTmp("archive error");
         await store.run(
@@ -1747,22 +1801,24 @@ export async function runEngine(): Promise<void> {
       } finally {
         engineState.activeIds.delete(job.id);
         logger.info(
-          `archive #${row.id} ${engineState.forceStop ? "re-queued" : result}: ${rel}`,
+          `archive #${row.id} ${settledInTrash ? "done" : engineState.forceStop ? "re-queued" : result}: ${rel}`,
         );
         if (engineState.forceStop) {
           // Hard stop while the archive was mid-flight: put it back in the
           // queue instead of counting it as done/failed/skipped, so it is
           // picked up again on the next run. Never resurrect an archive
-          // whose terminal state (done/skipped) already committed. The
-          // clear error_kind drops any half-written failure from the aborted
-          // attempt so it never shows up as a bogus error row.
+          // whose terminal state (done/skipped) already committed, including
+          // one whose trash copy was just confirmed. The clear error_kind
+          // drops any half-written failure from the aborted attempt.
           await purgeTmp("hard stop");
-          await store.run(
-            "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=? AND status NOT IN ('done', 'skipped')",
-            [now(), row.id],
-          );
+          if (!settledInTrash) {
+            await store.run(
+              "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=? AND status NOT IN ('done', 'skipped')",
+              [now(), row.id],
+            );
+          }
             await markRunTouch(Number(row.id), runRowId);
-          job.status = "queued";
+          job.status = settledInTrash ? "done" : "queued";
           job.command = "";
           job.stats = null;
           job.phase = "";

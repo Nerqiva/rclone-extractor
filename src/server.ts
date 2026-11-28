@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { APP_PASSWORD, BIND, PORT } from "./config";
 import { initDb, store, getSetting } from "./db";
-import { recoverStale } from "./engine";
+import { recoverStale, finalizeCurrentRun } from "./engine";
 import { liveRunIds } from "./runs";
 import { checkRclone, checkRclonex, Rclone, killActiveProcs } from "./rclone";
 import { tmpRootPath } from "./tmpdir";
@@ -89,13 +89,7 @@ async function shutdown(signal: string): Promise<void> {
     console.warn(`error flushing logs: ${String(e)}`);
   }
   try {
-    const resume = (await getSetting("resume", "1")) === "1";
-    const recovered = await recoverStale(
-      resume,
-      `received ${signal} (deploy or restart)`,
-      undefined,
-      true,
-    );
+    const recovered = await finalizeCurrentRun(`received ${signal} (deploy or restart)`);
     if (recovered > 0) {
       console.log(
         `shutdown: marked ${recovered} killed archive(s) for recovery`,
