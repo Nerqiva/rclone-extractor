@@ -255,7 +255,7 @@ function jobCards(jobs: JobView[]): string {
       withSkip && job.status === "active" && job.phase !== "Moving to trash"
         ? `<button class="btn small ghost" aria-label="Skip ${esc(job.name)}" hx-post="/run/skip" hx-vals='{"target":"archive","id":"${job.id}"}' hx-target="#controls" hx-swap="outerHTML">Skip archive</button>`
         : "";
-    const logToggle = logToggleButton(String(job.id), `job-log-${job.id}`, true);
+    const logToggle = logToggleButton(String(job.id), `job-log-${job.id}`, true, job.name);
     return `<article class="card job-card ${jobStatusClass(job.status)}">
       <div class="job-card-head">
         ${statusBadge(label, jobStatusClass(job.status))}
@@ -353,10 +353,10 @@ export async function progressPanel(): Promise<string> {
 
     <div class="progress-main">
       <div class="progress-head">
-        <span class="progress-label">Overall progress</span>
+        <span class="progress-label" id="overall-progress-label">Overall progress</span>
         <span class="progress-value">${Math.round(pct)}<span class="unit">%</span></span>
       </div>
-      <div class="segbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}">
+      <div class="segbar" role="progressbar" aria-labelledby="overall-progress-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}">
         <span class="seg seg-done" style="width:${donePct.toFixed(2)}%"></span>
         <span class="seg seg-failed" style="width:${failedPct.toFixed(2)}%"></span>
         <span class="seg seg-skipped" style="width:${skippedPct.toFixed(2)}%"></span>
@@ -391,10 +391,12 @@ export async function progressPanel(): Promise<string> {
         <dt>Rate</dt>
         <dd>${esc(rateLabel(processed, elapsedMs))} ${info("Archives processed per minute (done + failed + skipped).", "Rate")}</dd>
       </div>
-      <div>
+      ${s.running
+        ? `<div>
         <dt>ETA</dt>
         <dd>${esc(etaLabel(processed, s.total, elapsedMs))} ${info("Estimated time to finish the remaining queue.", "ETA")}</dd>
-      </div>
+      </div>`
+        : ""}
     </dl>
 
     ${mutedNote}

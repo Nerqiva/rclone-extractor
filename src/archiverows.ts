@@ -1,6 +1,6 @@
 import { store } from "./db";
 import { esc } from "./ui";
-import { emptyState, indeterminateBar, logActions, minibar, pill, retryBadge, statusBadge } from "./cardui";
+import { capNotice, emptyState, indeterminateBar, logActions, minibar, pill, retryBadge, statusBadge } from "./cardui";
 import { formatBytes } from "./format";
 import { baseNameOf } from "./domain";
 import { relativeTime } from "./errorrows";
@@ -24,10 +24,12 @@ export interface ArchiveLogRow {
   updated_at: string;
 }
 
+export const ARCHIVE_ROW_LIMIT = 500;
+
 export async function readArchiveLogRows(runId: number): Promise<ArchiveLogRow[]> {
   return store.query<ArchiveLogRow>(
-    "SELECT id, path, size, status, error_kind, updated_at FROM archives WHERE last_run_id = ? ORDER BY updated_at ASC, id ASC LIMIT 500",
-    [runId],
+    "SELECT id, path, size, status, error_kind, updated_at FROM archives WHERE last_run_id = ? ORDER BY updated_at ASC, id ASC LIMIT ?",
+    [runId, ARCHIVE_ROW_LIMIT],
   );
 }
 
@@ -93,5 +95,5 @@ export function renderArchiveLogRows(
       </div>`;
     })
     .join("");
-  return `<div class="error-grid">${cards}</div>`;
+  return `${capNotice(rows.length, ARCHIVE_ROW_LIMIT, "archives of this run")}<div class="error-grid">${cards}</div>`;
 }

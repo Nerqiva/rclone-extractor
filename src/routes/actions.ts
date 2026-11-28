@@ -452,7 +452,7 @@ actions.post("/config", async (c) => {
     );
   }
   return c.html(
-    await configForm(`${warningNote}<p class="note">${esc(savedNote)}</p>`),
+    await configForm(`${warningNote}<p class="note" id="config-saved-note" tabindex="-1">${esc(savedNote)}</p>`),
     200,
     toastTriggerHeaders(engineState.running ? "Settings saved. Changes apply from the next run." : "Settings saved."),
   );

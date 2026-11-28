@@ -1,6 +1,6 @@
 import { store } from "./db";
 import { esc } from "./ui";
-import { emptyState, logActions, pill, stageBadge } from "./cardui";
+import { capNotice, emptyState, logActions, pill, stageBadge } from "./cardui";
 import { formatBytes } from "./format";
 import { baseNameOf } from "./domain";
 import { relativeTime } from "./errorrows";
@@ -55,7 +55,7 @@ export function renderPasswordList(rows: PasswordRow[]): string {
       const idAttr = encodeURIComponent(String(id));
       const disabled = pending ? " disabled" : "";
       const action = inTrash
-        ? `<button class="btn small"${disabled} hx-post="/archives/${idAttr}/restore" hx-target="#pw-list" hx-swap="outerHTML">Restore</button>`
+        ? `<button class="btn small"${disabled} aria-label="Restore ${esc(name)}" hx-post="/archives/${idAttr}/restore" hx-target="#pw-list" hx-swap="outerHTML">Restore</button>`
         : `<button class="btn small danger"${disabled} aria-label="Delete ${esc(name)} (move to trash)" hx-post="/archives/${idAttr}/delete" hx-target="#pw-list" hx-swap="outerHTML" data-confirm="Move this archive to the trash folder?|Delete">Delete</button>`;
       const actions = logActions({
         id: idAttr,
@@ -64,6 +64,8 @@ export function renderPasswordList(rows: PasswordRow[]): string {
         copyHref: `/download/archive/${idAttr}?kind=extract`,
         downloadHref: `/download/archive-file/${idAttr}`,
         copyAria: `Copy log for ${name}`,
+        downloadLabel: "Download archive",
+        downloadAria: `Download archive ${esc(name)}`,
         downloadAttrs: `data-download-archive data-archive-id="${idAttr}"`,
       }) + action;
       return `<div class="error-card">
@@ -84,5 +86,5 @@ export function renderPasswordList(rows: PasswordRow[]): string {
       </div>`;
     })
     .join("");
-  return `<div id="pw-list" class="error-grid">${cards}</div>`;
+  return `${capNotice(rows.length, 200, "password-protected archives")}<div id="pw-list" class="error-grid">${cards}</div>`;
 }

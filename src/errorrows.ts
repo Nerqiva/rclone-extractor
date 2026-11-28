@@ -1,5 +1,5 @@
 import { esc } from "./ui";
-import { emptyState, logActions, pill, stageBadge } from "./cardui";
+import { capNotice, emptyState, logActions, pill, stageBadge } from "./cardui";
 import { baseNameOf } from "./domain";
 import { COMMAND_SEPARATOR, stageOf } from "./log";
 
@@ -79,7 +79,8 @@ function errorCard(r: ErrorRow): string {
     copyLabel: "Copy",
     copyTitle: "Copy the full error log",
     copyAria: `Copy error log for ${esc(name)}`,
-    downloadAria: `Download ${esc(name)} archive`,
+    downloadLabel: "Download archive",
+    downloadAria: `Download archive ${esc(name)}`,
     downloadAttrs: `data-download-archive data-archive-id="${idAttr}"`,
   });
   return `<div class="error-card">
@@ -101,9 +102,11 @@ function errorCard(r: ErrorRow): string {
 
 export function renderFailureCards(rows: ErrorRow[]): string {
   const failures = rows.filter((r) => !isInformationalKind(r.error_kind));
-  return failures.length
-    ? `<div class="error-grid">${failures.map(errorCard).join("")}</div>`
-    : emptyState("<p>No failed archives.</p>");
+  const notice = capNotice(rows.length, 500, "archives with errors");
+  if (!failures.length) return `${notice}${emptyState("<p>No failed archives.</p>")}`;
+  // /run/start already requeues failed rows before launching the engine.
+  const retry = `<div class="retry-bar"><form hx-post="/run/start" hx-swap="none"><button class="btn small primary" type="submit" title="Re-queue failed archives for another run">Retry failed archives</button></form></div>`;
+  return `${notice}${retry}<div class="error-grid">${failures.map(errorCard).join("")}</div>`;
 }
 
 export function renderSkipCards(rows: ErrorRow[]): string {

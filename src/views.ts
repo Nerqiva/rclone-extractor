@@ -22,7 +22,7 @@ export function queueSkipButton(id: number, rel: string, skipped: boolean): stri
 export function controlsFragment(): string {
   const running = engineState.running;
   if (!running) {
-    return `<div id="controls" class="controls-idle">
+    return `<div id="controls" class="controls-idle" data-engine-state="idle">
     <form class="controls-start" hx-post="/run/start" hx-target="#controls" hx-swap="outerHTML">
       <div class="btn-row">
         <button class="btn primary" type="submit"><span class="spinner" aria-hidden="true"></span>Start</button>
@@ -32,7 +32,7 @@ export function controlsFragment(): string {
   </div>`;
   }
   if (engineState.forceStop) {
-    return `<div id="controls" class="btn-row controls-row" hx-get="/dashboard/controls" hx-trigger="every 1s" hx-swap="morphdom">
+    return `<div id="controls" class="btn-row controls-row" hx-get="/dashboard/controls" hx-trigger="every 1s" hx-swap="morphdom" data-engine-state="running">
     <span class="controls-note warn-line stop-note">Stopping immediately. In-flight archives were aborted…</span>
     ${queueToggleButton()}
     <button class="btn danger solid is-loading btn-stop" disabled><span class="spinner" aria-hidden="true"></span>Stopping…</button>
@@ -67,7 +67,7 @@ export function controlsFragment(): string {
   const note = engineState.stopRequested
     ? `<span class="controls-note warn-line stop-note">Stop requested. Finishing in-flight archives…</span>`
     : `<span class="controls-note muted">${workers}run in progress…</span>`;
-  return `<div id="controls" class="btn-row controls-row" hx-get="/dashboard/controls" hx-trigger="every 1s" hx-swap="morphdom">
+  return `<div id="controls" class="btn-row controls-row" hx-get="/dashboard/controls" hx-trigger="every 1s" hx-swap="morphdom" data-engine-state="running">
     ${note}
     ${skipCluster}
     ${queueToggleButton()}
@@ -90,7 +90,7 @@ function settingRow(
         <span class="setting-label">${esc(label)}${opts.key ? ` <code class="setting-key">${esc(opts.key)}</code>` : ""}${opts.desc ? ` ${info(opts.desc, label)}` : ""}</span>
         <span class="setting-value${opts.unset ? " unset" : ""}">${esc(value)}</span>
       </div>
-      <button type="button" class="btn small" data-edit>Edit</button>
+      <button type="button" class="btn small" data-edit aria-label="Edit ${esc(label)}">Edit</button>
     </div>
     <div class="setting-editor">
       ${editor}

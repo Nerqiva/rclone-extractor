@@ -1,7 +1,10 @@
 import { test, expect, beforeEach } from "bun:test";
 import { controlsFragment } from "../src/views";
 import { layout } from "../src/ui";
+import { logActions } from "../src/cardui";
 import { engineState } from "../src/engine";
+import { renderFailureCards, type ErrorRow } from "../src/errorrows";
+import { renderPasswordList, type PasswordRow } from "../src/passwordrows";
 
 beforeEach(() => {
   engineState.running = false;
@@ -121,4 +124,71 @@ test("stop modal explains both stop modes without opening a tooltip", () => {
   const html = layout("Progress", "<p>x</p>", "dashboard");
   expect(html).toContain("Finish in-flight archives, then stop.");
   expect(html).toContain("Abort in-flight archives immediately.");
+});
+
+test("rail status exposes a live status slot instead of a hardcoded label", () => {
+  const html = layout("Progress", "<p>x</p>", "dashboard");
+  expect(html).toContain('<div class="rail-status" data-rail-status="idle">');
+  expect(html).toContain('<span class="dot-label">Idle</span>');
+  expect(html).not.toContain(">authed<");
+});
+
+test("control fragments expose the state the rail poll reads", () => {
+  engineState.running = false;
+  expect(controlsFragment()).toContain('data-engine-state="idle"');
+  engineState.running = true;
+  expect(controlsFragment()).toContain('data-engine-state="running"');
+});
+
+test("confirm dialog takes its accessible name from the modal title", () => {
+  const html = layout("Progress", "<p>x</p>", "dashboard");
+  expect(html).toContain('aria-labelledby="confirm-modal-title"');
+  expect(html).toContain('id="confirm-modal-title"');
+});
+
+test("log actions name the row and label the archive download", () => {
+  const html = logActions({
+    id: "1",
+    name: "hello.zip",
+    logId: "er-log-1",
+    copyHref: "/download/archive/1?kind=extract",
+    downloadHref: "/download/archive-file/1",
+    downloadLabel: "Download archive",
+    downloadAria: "Download archive hello.zip",
+  });
+  expect(html).toContain('aria-label="Log view for hello.zip"');
+  expect(html).toContain('aria-label="Download archive hello.zip"');
+  expect(html).toContain(">Download archive</a>");
+  expect(html).not.toContain(">Download</a>");
+});
+
+const errorRow = (id: number): ErrorRow => ({
+  id,
+  path: `incoming/file-${id}.zip`,
+  error_kind: "extract",
+  updated_at: "2026-11-29T10:00:00.000Z",
+  stage: "extracting",
+});
+
+test("error cards offer a retry that requeues failed archives", () => {
+  const html = renderFailureCards([errorRow(1)]);
+  expect(html).toContain('hx-post="/run/start"');
+  expect(html).toContain("Retry failed archives");
+});
+
+test("row caps are visible once the lists are full", () => {
+  expect(renderFailureCards([errorRow(1)])).not.toContain("cap-notice");
+  expect(
+    renderFailureCards(Array.from({ length: 500 }, (_, i) => errorRow(i + 1))),
+  ).toContain("first 500 archives with errors");
+  const passwordRows: PasswordRow[] = Array.from({ length: 200 }, (_, i) => ({
+    id: i + 1,
+    path: `secret/file-${i + 1}.zip`,
+    size: 100,
+    status: "deleted",
+    updated_at: "2026-11-29T10:00:00.000Z",
+    stage: "",
+  }));
+  expect(renderPasswordList(passwordRows)).toContain("first 200 password-protected archives");
+  expect(renderPasswordList(passwordRows)).toContain('aria-label="Restore file-1.zip"');
 });

@@ -4,6 +4,39 @@
   // One client runtime for every page. Server-rendered markup stays the source
   // of truth; this file only adds behavior to elements that exist.
 
+  // Tooltip ids change on every server render, so the stable button label is
+  // the key used to reopen a tip after a swap.
+  function openTipLabels(root) {
+    var labels = [];
+    if (!root || !root.querySelectorAll) return labels;
+    var tips = root.querySelectorAll(".info-tip.open");
+    for (var i = 0; i < tips.length; i++) {
+      var btn = tips[i].querySelector(".info-i");
+      if (btn) labels.push(btn.getAttribute("aria-label") || "");
+    }
+    return labels;
+  }
+  var savedOpenTips = null;
+
+  function restoreOpenTips(root, labels) {
+    if (!labels || !root || !root.querySelectorAll) return;
+    for (var k = 0; k < labels.length; k++) {
+      var tipsAfter = root.querySelectorAll(".info-tip");
+      for (var m = 0; m < tipsAfter.length; m++) {
+        var btnAfter = tipsAfter[m].querySelector(".info-i");
+        if (!btnAfter || (btnAfter.getAttribute("aria-label") || "") !== labels[k]) continue;
+        tipsAfter[m].classList.add("open");
+        btnAfter.setAttribute("aria-expanded", "true");
+        var bubbleAfter = tipsAfter[m].querySelector(".info-tip-bubble");
+        var rectAfter = btnAfter.getBoundingClientRect();
+        if (bubbleAfter && rectAfter.bottom + bubbleAfter.offsetHeight + 12 > window.innerHeight) {
+          tipsAfter[m].classList.add("flip");
+        }
+        break;
+      }
+    }
+  }
+
   // morphdom patches changed nodes in place, so a poll leaves text selection
   // and scroll position alone. childrenOnly keeps target ids and JS attributes.
   function morphInto(target, html) {
@@ -22,6 +55,8 @@
         }
       }
     }
+    var openTips = savedOpenTips || openTipLabels(target);
+    savedOpenTips = null;
     var wrap = document.createElement("div");
     if (typeof html === "string") wrap.innerHTML = html;
     else while (html.firstChild) wrap.appendChild(html.firstChild);
@@ -45,6 +80,7 @@
         break;
       }
     }
+    restoreOpenTips(target, openTips);
   }
   window.appMorph = morphInto;
 
@@ -97,11 +133,12 @@
   // One timer drives every poll. Each task keeps its own cadence and can be
   // started or stopped by the page; nothing runs while the tab is hidden.
   var polls = [];
-  function createPoll(name, fn, interval, enabled) {
+  function createPoll(name, fn, interval, enabled, runWhileHidden) {
     var poll = {
       name: name,
       fn: fn,
       interval: interval,
+      runWhileHidden: !!runWhileHidden,
       enabled: enabled || function () { return true; },
       active: true,
       last: 0,
@@ -114,18 +151,17 @@
   }
   window.appPoll = createPoll;
   window.setInterval(function () {
-    if (document.hidden) return;
     var now = Date.now();
     for (var i = 0; i < polls.length; i++) {
       var p = polls[i];
-      if (p.active && now - p.last >= p.interval && p.enabled()) {
+      if (p.active && (!document.hidden || p.runWhileHidden) && now - p.last >= p.interval && p.enabled()) {
         p.last = now;
         p.fn();
       }
     }
   }, 250);
-  function registerPoll(name, fn, interval, enabled) {
-    var poll = createPoll(name, fn, interval, enabled);
+  function registerPoll(name, fn, interval, enabled, runWhileHidden) {
+    var poll = createPoll(name, fn, interval, enabled, runWhileHidden);
     if (poll.enabled()) poll.run();
     return poll;
   }
@@ -227,9 +263,10 @@
   }, true);
 
   document.body.addEventListener("htmx:beforeSwap", function (event) {
+    // Remember an open tip instead of blocking the swap; morphInto restores it.
     var target = event.detail && event.detail.target;
     if (target && target.querySelector && target.querySelector(".info-tip.open")) {
-      event.preventDefault();
+      savedOpenTips = openTipLabels(target);
     }
   });
   window.addEventListener("pageshow", function (event) {
@@ -384,8 +421,20 @@
     }
   });
   document.body.addEventListener("htmx:afterSwap", function (event) {
+    if (savedOpenTips) {
+      restoreOpenTips(document.body, savedOpenTips);
+      savedOpenTips = null;
+    }
     var target = event.detail && event.detail.target;
-    if (target && target.id === "controls") syncQueueButtons();
+    if (target && target.id === "controls") {
+      syncQueueButtons();
+      var controls = document.getElementById("controls");
+      if (controls) applyEngineState(controls.getAttribute("data-engine-state") || "idle");
+    }
+    if (target && target.id === "config-form") {
+      var note = document.getElementById("config-saved-note");
+      if (note && note.focus) note.focus();
+    }
   });
   syncQueueButtons();
   registerPoll("queue", function () {
@@ -443,6 +492,56 @@
     });
     railOverlay.addEventListener("click", function () { setRail(false); });
   }
+
+  var lastEngineState = null;
+  function setRailStatus(state) {
+    var status = document.querySelector(".rail-status");
+    if (!status) return;
+    var labels = { idle: "Idle", running: "Running", finished: "Finished" };
+    status.setAttribute("data-rail-status", state);
+    var label = status.querySelector(".dot-label");
+    if (label) label.textContent = labels[state] || "Idle";
+  }
+  function notifyRunFinished() {
+    try {
+      if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+      new Notification("rclone-extractor: run finished", {
+        body: "The extraction run has completed.",
+        tag: "rx-run-finished",
+      });
+    } catch (e) { /* notification blocked by the browser */ }
+  }
+  function applyEngineState(state) {
+    if (state === "running") {
+      lastEngineState = "running";
+      setRailStatus("running");
+    } else if (lastEngineState === "running") {
+      // First terminal observation; this poll keeps ticking while the tab is
+      // hidden, so a run that ends off-screen still reaches the user.
+      lastEngineState = "finished";
+      setRailStatus("finished");
+      notifyRunFinished();
+    } else if (!lastEngineState) {
+      lastEngineState = "idle";
+      setRailStatus("idle");
+    }
+  }
+  function pollRail() {
+    fetchText("/dashboard/controls")
+      .then(function (html) {
+        var match = /data-engine-state="([a-z]+)"/.exec(html || "");
+        applyEngineState(match ? match[1] : "idle");
+      })
+      .catch(function () { /* transient; next tick retries */ });
+  }
+  registerPoll("rail", pollRail, 4000, function () {
+    return !!document.querySelector(".rail-status");
+  }, true);
+  document.body.addEventListener("click", function (event) {
+    var start = event.target.closest ? event.target.closest(".controls-start button[type=submit]") : null;
+    if (!start || typeof Notification === "undefined" || Notification.permission !== "default") return;
+    try { Notification.requestPermission(); } catch (e) { /* permission prompt unavailable */ }
+  });
 
   document.body.addEventListener("click", function (event) {
     var edit = event.target.closest ? event.target.closest("[data-edit]") : null;

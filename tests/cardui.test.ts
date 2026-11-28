@@ -26,6 +26,28 @@ test("log actions share one fold, copy button and download link", () => {
   expect(html).toContain(">Download</a>");
 });
 
+test("log action aria labels keep quoted archive names readable once", () => {
+  const name = 'a "quoted" 7z.zip';
+  const base = {
+    id: "7",
+    logId: "ar-log-7",
+    copyHref: "/download/archive/7?kind=extract",
+    downloadHref: "/download/archive/7",
+  };
+  expect(logActions({ ...base, name })).toContain(
+    'aria-label="Copy log for a &quot;quoted&quot; 7z.zip"',
+  );
+  const explicit = logActions({
+    ...base,
+    name: "other.zip",
+    downloadAria: `Download log for ${name}`,
+  });
+  expect(explicit).toContain(
+    'aria-label="Download log for a &quot;quoted&quot; 7z.zip"',
+  );
+  expect(explicit).not.toContain("&amp;quot;");
+});
+
 test("card chips and bars use the shared markup", () => {
   expect(emptyState("<p>None</p>")).toBe('<div class="empty-state"><p>None</p></div>');
   expect(pill("done", "ok")).toBe('<span class="pill ok">done</span>');

@@ -12,6 +12,12 @@ export function pill(text: string, kind = ""): string {
   return `<span class="pill${kind ? ` ${kind}` : ""}">${esc(text)}</span>`;
 }
 
+export function capNotice(count: number, cap: number, label: string): string {
+  return count >= cap
+    ? `<p class="note cap-notice">Showing the first ${cap} ${esc(label)}. Additional rows are not listed.</p>`
+    : "";
+}
+
 export function statusBadge(label: string, cls: string): string {
   return `<span class="status-badge${cls ? ` ${cls}` : ""}"><span class="dot"></span>${esc(label)}</span>`;
 }
@@ -59,12 +65,14 @@ export interface LogActionsOptions {
   copyLabel?: string;
   copyTitle?: string;
   copyAria?: string;
+  downloadLabel?: string;
   downloadAria?: string;
   downloadAttrs?: string;
 }
 
-export function logToggleButton(id: string, logId: string, ghost = false): string {
-  return `<button class="btn small${ghost ? " ghost" : ""}" type="button" data-log-toggle="${id}" aria-expanded="false" aria-controls="${logId}">Log view</button>`;
+export function logToggleButton(id: string, logId: string, ghost = false, name = ""): string {
+  const aria = name ? ` aria-label="Log view for ${escAttr(name)}"` : "";
+  return `<button class="btn small${ghost ? " ghost" : ""}" type="button" data-log-toggle="${id}" aria-expanded="false" aria-controls="${logId}"${aria}>Log view</button>`;
 }
 
 // Escapes characters that can break a double-quoted attribute. Callers that
@@ -79,6 +87,6 @@ export function logActions(o: LogActionsOptions): string {
   // not a value; escaping it would encode its own delimiters.
   const downloadAttrs = o.downloadAttrs ? ` ${o.downloadAttrs}` : "";
   const downloadAria = o.downloadAria ? ` aria-label="${escAttr(o.downloadAria)}"` : "";
-  const download = `<a class="btn small ghost" href="${escAttr(o.downloadHref)}"${downloadAttrs}${downloadAria}>Download</a>`;
-  return logToggleButton(o.id, o.logId) + copy + download;
+  const download = `<a class="btn small ghost" href="${escAttr(o.downloadHref)}"${downloadAttrs}${downloadAria}>${escAttr(o.downloadLabel || "Download")}</a>`;
+  return logToggleButton(o.id, o.logId, false, o.name) + copy + download;
 }

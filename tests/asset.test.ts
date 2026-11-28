@@ -40,6 +40,12 @@ test("the shared client runtime ships the htmx:beforeSwap tooltip guard", async 
   expect(copy).not.toContain("&kind=");
 });
 
+test("copied error logs name the stage column and mark omitted lines", () => {
+  const copy = readFileSync(join(import.meta.dir, "..", "public", "copy.js"), "utf8");
+  expect(copy).toContain('"archive\\tkind\\tstage\\tlast update"');
+  expect(copy).toContain('notice.textContent = "older lines omitted"');
+});
+
 test("copy.js uses the shared fetch and error helpers from app.js", () => {
   const app = readFileSync(join(import.meta.dir, "..", "public", "app.js"), "utf8");
   const copy = readFileSync(join(import.meta.dir, "..", "public", "copy.js"), "utf8");

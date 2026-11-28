@@ -101,7 +101,7 @@ const MODALS = `<div class="modal-overlay" id="stop-modal" hidden role="dialog" 
     </div>
   </div>
 </div>
-<div class="modal-overlay" id="confirm-modal" hidden role="dialog" aria-modal="true" aria-label="Confirm">
+<div class="modal-overlay" id="confirm-modal" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
   <div class="modal-card">
     <h2 class="modal-title" id="confirm-modal-title">Confirm</h2>
     <div class="modal-actions">
@@ -153,9 +153,9 @@ function rail(active: string, csrf: string | null = null): string {
     <a class="brand" href="/" aria-label="rclone-extractor home">${BRAND_MARK}<span class="brand-word">rclone<span class="brand-slash">/</span>extractor</span></a>
     <nav class="nav" aria-label="Main">${links}</nav>
     <div class="rail-foot">
-      <div class="rail-status">
+      <div class="rail-status" data-rail-status="idle">
         <span class="dot" aria-hidden="true"></span>
-        <span class="dot-label">authed</span>
+        <span class="dot-label">Idle</span>
       </div>
       <form method="post" action="/logout" class="rail-logout">
         ${csrfInput}
