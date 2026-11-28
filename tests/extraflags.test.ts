@@ -254,7 +254,7 @@ test("config save keeps --config out of the stored flags", async () => {
   expect(await res.text()).toContain("Saved.");
   resetLogs();
   const rc = await Rclone.fromSettings();
-  await rc.promote("seeded.zip", "tmp", ref);
+  await rc.promote("seeded.zip", "tmp", ref, null);
   const line = oneCall(rcloneLog, " move ");
   expect(line).not.toContain("/tmp/evil.conf");
   expect(line).toContain("--config"); // the app's own working copy

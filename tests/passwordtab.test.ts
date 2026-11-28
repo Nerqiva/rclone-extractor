@@ -80,8 +80,8 @@ test("renderPasswordList shows empty state and both row states", async () => {
   const { renderPasswordList } = await import("../src/passwordrows");
   expect(renderPasswordList([])).toContain("No password-protected archives");
   const html = renderPasswordList([
-    { id: 7, path: "a/b/c.7z", size: 2048, status: "skipped", updated_at: new Date().toISOString() },
-    { id: 8, path: "d/e.rar", size: 4096, status: "deleted", updated_at: new Date().toISOString() },
+    { id: 7, path: "a/b/c.7z", size: 2048, status: "skipped", updated_at: new Date().toISOString(), stage: "" },
+    { id: 8, path: "d/e.rar", size: 4096, status: "deleted", updated_at: new Date().toISOString(), stage: "" },
   ]);
   expect(html).toContain("a/b/c.7z");
   expect(html).toContain("/archives/7/delete");
@@ -189,7 +189,7 @@ test("renderPasswordList marks a pending row and disables its action button", as
   const id = await insertPasswordArchive("pending/protected.7z");
   queuePasswordMove("delete", id);
   const html = renderPasswordList([
-    { id, path: "pending/protected.7z", size: 1, status: "skipped", updated_at: new Date().toISOString() },
+    { id, path: "pending/protected.7z", size: 1, status: "skipped", updated_at: new Date().toISOString(), stage: "" },
   ]);
   expect(html).toContain("pending");
   expect(html).toContain("disabled");
