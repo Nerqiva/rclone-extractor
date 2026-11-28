@@ -23,7 +23,7 @@ beforeAll(async () => {
   const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsf" ]; then
-  printf './series-a.zip;100000\\n./series-b.zip;100000\\n./b1.tar;100000\\n'
+  printf './series-a.zip;100000\\n./series-b.zip;100000\\n./series-c.zip;100000\\n./b1.tar;100000\\n'
   exit 0
 fi
 if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
@@ -72,25 +72,28 @@ test("a queue-skipped predecessor no longer blocks its group", async () => {
   const run = engine.runEngine();
   const deadline = Date.now() + 8000;
   while (
-    engine.engineState.jobs.size < 3 ||
+    engine.engineState.jobs.size < 4 ||
     engine.engineState.activeIds.size < 2
   ) {
     if (Date.now() > deadline) throw new Error("two jobs never started");
     await new Promise((r) => setTimeout(r, 10));
   }
-  const first = [...engine.engineState.jobs.values()].find(
-    (j) => j.rel === "series-a.zip",
+  // The middle archive is still queued: its predecessor is held mid-inspection.
+  // Skip it through the same setter the queue-toggle route calls.
+  const middle = [...engine.engineState.jobs.values()].find(
+    (j) => j.rel === "series-b.zip",
   );
-  expect(first).toBeTruthy();
-  first!.queueSkipped = true;
+  expect(middle).toBeTruthy();
+  expect(engine.setQueuedSkip(middle!.id, true)).toBe(true);
 
-  // Free the second worker while the first is still held mid-inspection.
-  rmSync(gateB, { force: true });
+  // Freeing the anchor lets its successor run even though the skipped middle
+  // archive is still queued and never terminal.
+  rmSync(gateA, { force: true });
   let successorDone = false;
   const waitUntil = Date.now() + 4000;
   while (Date.now() < waitUntil) {
     const row = await db.store.get1<{ status: string }>(
-      "SELECT status FROM archives WHERE path='series-b.zip'",
+      "SELECT status FROM archives WHERE path='series-c.zip'",
     );
     if (row?.status === "done") {
       successorDone = true;
@@ -98,13 +101,14 @@ test("a queue-skipped predecessor no longer blocks its group", async () => {
     }
     await new Promise((r) => setTimeout(r, 20));
   }
-  rmSync(gateA, { force: true });
+  rmSync(gateB, { force: true });
   await run;
 
   expect(successorDone).toBe(true);
   const rows = await db.store.query<{ path: string; status: string }>(
     "SELECT path, status FROM archives ORDER BY path",
   );
-  expect(rows.find((r) => r.path === "series-b.zip")?.status).toBe("done");
+  expect(rows.find((r) => r.path === "series-c.zip")?.status).toBe("done");
+  expect(rows.find((r) => r.path === "series-b.zip")?.status).toBe("queued");
   expect(rows.find((r) => r.path === "series-a.zip")?.status).toBe("done");
 }, 30_000);

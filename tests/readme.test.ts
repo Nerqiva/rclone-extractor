@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -48,13 +48,42 @@ function collectEnvVars(): string[] {
   return [...names];
 }
 
+// Settings the app writes for its own bookkeeping, not choices on the
+// Configuration page.
+const INTERNAL_KEYS = new Set([
+  "cancel",
+  "last_run_id",
+  "scan_cache_key",
+  "scan_cache_state",
+  "scan_listing_ready",
+]);
+
+function sourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...sourceFiles(path));
+    else if (entry.name.endsWith(".ts")) out.push(path);
+  }
+  return out;
+}
+
 function collectSettings(): string[] {
+  const keys = new Set<string>();
+  for (const file of sourceFiles(join(ROOT, "src"))) {
+    const code = readFileSync(file, "utf8");
+    for (const m of code.matchAll(/setSetting\(\s*"(\w+)"/g)) keys.add(m[1]);
+  }
+  // SETTING_KEYS are written through a loop, so the call site is dynamic.
   const actions = readFileSync(join(ROOT, "src/routes/actions.ts"), "utf8");
   const block = /const SETTING_KEYS\s*=\s*\[([^\]]+)\]/.exec(actions)?.[1] ?? "";
-  const keys = [...block.matchAll(/"(\w+)"/g)].map((m) => m[1]);
-  // Settings set individually rather than in the key list.
-  keys.push("resume", "database_url", "rclone_conf", "reuse_scan");
-  return [...new Set(keys)];
+  for (const m of block.matchAll(/"(\w+)"/g)) keys.add(m[1]);
+  // Secrets injected from the environment also live in the settings table.
+  const db = readFileSync(join(ROOT, "src/db/index.ts"), "utf8");
+  const secrets = /SECRET_KEYS\s*=\s*new Set\(\[([^\]]+)\]\)/.exec(db)?.[1] ?? "";
+  for (const m of secrets.matchAll(/"(\w+)"/g)) keys.add(m[1]);
+  for (const key of INTERNAL_KEYS) keys.delete(key);
+  return [...keys];
 }
 
 test("every registered route is documented in README.md", async () => {
@@ -72,8 +101,34 @@ test("every environment variable is documented in README.md", () => {
   expect(missing).toEqual([]);
 });
 
+function documentedSection(heading: string): string {
+  const start = readme.indexOf(heading);
+  if (start < 0) return "";
+  const rest = readme.slice(start + heading.length);
+  const next = rest.search(/\n#{2,3} /);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+test("the settings guard derives the settings written outside SETTING_KEYS", () => {
+  const settings = collectSettings();
+  for (const key of [
+    "min_archive_size",
+    "auto_skip_known",
+    "rclonex_archive_password_enabled",
+    "rclonex_archive_password",
+    "rclonex_archive_buffer_size",
+  ]) {
+    expect(settings).toContain(key);
+  }
+});
+
 test("every user-facing setting is documented in README.md", () => {
-  const missing = collectSettings().filter((s) => !readme.includes(s));
+  // database_url is a secret injected from the environment, documented with
+  // the backup format rather than as a Configuration-page field.
+  const documented =
+    documentedSection("### Settings (Configuration page)") +
+    documentedSection("## Backup & restore");
+  const missing = collectSettings().filter((s) => !documented.includes(s));
   expect(missing).toEqual([]);
 });
 
