@@ -20,20 +20,32 @@ function child(env: Record<string, string>) {
   return JSON.parse(new TextDecoder().decode(result.stdout).trim());
 }
 
-test("display times follow the host time zone by default", () => {
-  const out = child({ TZ: "Etc/GMT-6", APP_TZ: "" });
-  expect(out.tz).toBe("Etc/GMT-6");
+test("display times default to Asia/Omsk", () => {
+  const out = child({ TZ: "", APP_TZ: "" });
+  expect(out.tz).toBe("Asia/Omsk");
   expect(out.time).toBe("06:00:00");
 });
 
-test("APP_TZ still overrides the host zone", () => {
-  const out = child({ TZ: "Etc/GMT-6", APP_TZ: "Europe/Berlin" });
+test("TZ overrides the default timezone", () => {
+  const out = child({ TZ: "Europe/Berlin", APP_TZ: "" });
   expect(out.tz).toBe("Europe/Berlin");
   expect(out.time).toBe("01:00:00");
 });
 
-test("an invalid APP_TZ falls back to the host zone", () => {
-  const out = child({ TZ: "Etc/GMT-6", APP_TZ: "Not/AZone" });
-  expect(out.tz).toBe("Etc/GMT-6");
+test("APP_TZ overrides TZ", () => {
+  const out = child({ TZ: "Europe/Berlin", APP_TZ: "Asia/Tokyo" });
+  expect(out.tz).toBe("Asia/Tokyo");
+  expect(out.time).toBe("09:00:00");
+});
+
+test("an invalid APP_TZ falls back to TZ", () => {
+  const out = child({ TZ: "Europe/Berlin", APP_TZ: "Not/AZone" });
+  expect(out.tz).toBe("Europe/Berlin");
+  expect(out.time).toBe("01:00:00");
+});
+
+test("an invalid TZ falls back to Asia/Omsk", () => {
+  const out = child({ TZ: "Not/AZone", APP_TZ: "" });
+  expect(out.tz).toBe("Asia/Omsk");
   expect(out.time).toBe("06:00:00");
 });

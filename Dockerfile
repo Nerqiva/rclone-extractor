@@ -46,7 +46,7 @@ COPY . .
 # not, the working copy falls back to /tmp/app/data). Mount your own
 # rclone.conf read-only at /app/data/rclone.conf to use it as-is.
 RUN mkdir -p /app/data && chown -R bun:bun /app/data
-ENV DATA_DIR=/app/data PORT=8080 TZ=UTC
+ENV DATA_DIR=/app/data PORT=8080 TZ=Asia/Omsk
 VOLUME /app/data
 EXPOSE 8080
 USER bun

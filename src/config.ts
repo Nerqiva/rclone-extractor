@@ -36,18 +36,22 @@ const validZone = (zone: string): boolean => {
   }
 };
 
-// Default to the host zone so every displayed timestamp follows the machine's
-// clock; APP_TZ stays as an explicit override for hosts with a different UI zone.
-const HOST_TZ = (() => {
-  const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return detected && validZone(detected) ? detected : "UTC";
-})();
-export const APP_TZ = (() => {
-  const raw = (process.env.APP_TZ ?? "").trim() || HOST_TZ;
+const DEFAULT_TZ = "Asia/Omsk";
+
+function envZone(name: "APP_TZ" | "TZ", fallback: string): string {
+  const raw = (process.env[name] ?? "").trim();
+  if (!raw) return "";
   if (validZone(raw)) return raw;
-  console.warn(`invalid APP_TZ "${raw}"; falling back to ${HOST_TZ}`);
-  return HOST_TZ;
-})();
+  console.warn(`invalid ${name} "${raw}"; falling back to ${fallback}`);
+  return "";
+}
+
+// APP_TZ is an explicit app override. TZ is the operator's general timezone
+// setting. With neither set, show times in Asia/Omsk; DB values stay UTC.
+export const APP_TZ =
+  envZone("APP_TZ", "TZ or " + DEFAULT_TZ) ||
+  envZone("TZ", DEFAULT_TZ) ||
+  DEFAULT_TZ;
 
 // The local filesystem is only needed for the SQLite database and the
 // transient rclone.conf working copy (which falls back to /tmp/app/data when

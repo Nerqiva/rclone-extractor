@@ -91,9 +91,10 @@ to `main`.
   and 20% smaller than the earlier question mark. Tooltip bubbles use the same
   Inter face and regular weight on every page, including the Errors page, so
   bold headings no longer make their tips look different.
-- **Times use the host timezone by default.** `APP_TZ` now defaults to the
-  host's timezone and still accepts an IANA override. An invalid value warns at
-  boot and falls back to the host. Database values and backups stay in UTC.
+- **Times default to Asia/Omsk.** `TZ` sets the timezone for every displayed
+  time, and `APP_TZ` stays as an explicit override. An invalid value warns at
+  boot and falls back to `TZ`, then to `Asia/Omsk`. Database values and backups
+  stay in UTC.
 - **Run-log polling no longer sends the removed Errors-tab `kind` query.** The
   run log always reads the main log, so the leftover `data-kind` attribute and
   `?kind=` parameter are gone.

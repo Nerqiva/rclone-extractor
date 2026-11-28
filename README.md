@@ -256,7 +256,8 @@ RCLONEX_BIN=rclonex                    # full path to the rclonex binary (Docker
 # --- http ---
 BIND=0.0.0.0                           # bind address
 PORT=8080                              # listen port
-APP_TZ=                                # timezone for UI times (defaults to the host timezone; DB and backups stay UTC)
+TZ=Asia/Omsk                           # timezone for UI times (DB and backups stay UTC)
+APP_TZ=                                # explicit UI timezone override; takes precedence over TZ
 COOKIE_SECURE=1                        # 1 = session cookie HTTPS-only (default); set 0 for plain-HTTP LAN/testing
 TRUST_PROXY=0                          # 1 = trust X-Forwarded-For/X-Real-IP for login throttling; set only behind a proxy
 ```
@@ -350,7 +351,8 @@ a later poll does not bring the button back.
 | `DATA_DIR` | `/app/data` | Directory for the SQLite file and the transient `rclone.conf` working copy (falls back to `/tmp/app/data` if not writable for any reason). Only needed when using SQLite or a stored `rclone_conf`. |
 | `BIND` | `0.0.0.0` | HTTP bind address. |
 | `PORT` | `8080` | HTTP port. |
-| `APP_TZ` | *(host timezone)* | IANA timezone used for every time shown in the UI (e.g. `Europe/Berlin`). Defaults to the host's timezone; set it to override. The Docker image sets `TZ=UTC`. The database and backups stay in UTC. Invalid values warn at boot and fall back to the host timezone. |
+| `TZ` | `Asia/Omsk` | IANA timezone used for every time shown in the UI (e.g. `Europe/Berlin`). The Docker image sets this value; set it on the host to change all displayed times. The database and backups stay in UTC. |
+| `APP_TZ` | *(empty)* | Explicit UI timezone override. When set, it takes precedence over `TZ`. Invalid values warn at boot and fall back to `TZ`, then to `Asia/Omsk`. |
 
 ### Settings (Configuration page)
 
