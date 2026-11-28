@@ -2,7 +2,7 @@ import { baseNameOf, dirOfRel } from "./domain";
 import { liveRunIds, STALE_MS } from "./runs";
 import { Logger, insertLogLines } from "./log";
 import { store, getSetting, setSetting, allSettings } from "./db";
-import { Rclone, killActiveProcs, writeRunConfSnapshot, deleteRunConfSnapshot, type ExtractStats, type Outcome } from "./rclone";
+import { Rclone, killActiveProcs, writeRunConfSnapshot, deleteRunConfSnapshot, isSpawnFailure, type ExtractStats, type Outcome } from "./rclone";
 import { validateStoredExtraFlags } from "./extraflags";
 import {
   tmpRootPath,
@@ -191,9 +191,9 @@ export async function performPasswordMove(
   const trashRel = normalizeRel(`${trash}/${rel}`);
   const srcRel = del ? rel : trashRel;
   const destRel = del ? trashRel : rel;
-  if (!del && !(await rc.existsPath(srcRel))) {
-    // The trash copy is gone; the row can never be restored. Drop it instead
-    // of leaving a Restore button that can only fail.
+  if (!del && (await rc.existsPath(srcRel)) === false) {
+    // The trash copy is gone; the row can never be restored. Drop it only on
+    // a confirmed absence: a failed lsl must not destroy the archive row.
     await store.run("DELETE FROM log_lines WHERE scope='archive' AND ref_id = ?", [id]);
     await store.run("DELETE FROM archives WHERE id = ?", [id]);
     return { kind: "dropped" };
@@ -463,8 +463,9 @@ async function waitCooldown(job: JobState, ms: number): Promise<void> {
 
 /**
  * Run one command up to maxRetries+1 times. Successes, skips and explicitly
- * non-retryable failures return on the first try; only failed outcomes and
- * thrown spawn errors wait and re-invoke the same command.
+ * non-retryable failures return on the first try; only failed outcomes wait
+ * and re-invoke the same command. A spawn failure is terminal: a binary that
+ * could not start will not start after a cooldown.
  */
 async function withRetries<T extends Outcome>(
   job: JobState,
@@ -480,7 +481,13 @@ async function withRetries<T extends Outcome>(
     try {
       outcome = await invoke();
     } catch (e) {
-      if (e instanceof ArchiveSkipRequested || attempt >= policy.maxRetries) throw e;
+      if (
+        e instanceof ArchiveSkipRequested ||
+        isSpawnFailure(e) ||
+        attempt >= policy.maxRetries
+      ) {
+        throw e;
+      }
       const ms = delays[attempt];
       opts.log(`retry ${attempt + 1}/${policy.maxRetries} after ${ms / 1000}s: ${opts.label}`);
       job.cooldownUntil = Date.now() + ms;
@@ -572,9 +579,11 @@ async function cancelRequestedCached(): Promise<boolean> {
 }
 
 /**
- * An archive whose copy is already in trash was fully processed: the crash or
- * skip landed between trash() and the done-UPDATE. Finalize it as done so no
- * re-queue path resurrects it. Returns true when it settled the archive.
+ * An archive whose copy is already in trash AND whose source is gone was
+ * fully processed: the crash or skip landed between trash() and the
+ * done-UPDATE. A source that came back is a new upload, so a stale trash copy
+ * must not finalize it. Inconclusive probes are not evidence either way.
+ * Returns true when it settled the archive.
  */
 async function settleArchiveIfInTrash(
   archiveId: number,
@@ -584,13 +593,12 @@ async function settleArchiveIfInTrash(
   logLine: string,
 ): Promise<boolean> {
   if (!isSafeRel(rel)) return false;
-  let hit = false;
   try {
-    hit = await rc.existsPath(`${trash}/${rel}`);
+    if ((await rc.existsPath(rel)) !== false) return false;
+    if ((await rc.existsPath(`${trash}/${rel}`)) !== true) return false;
   } catch {
-    hit = false;
+    return false;
   }
-  if (!hit) return false;
   await store.run(
     "UPDATE archives SET status='done', error_kind=NULL, updated_at=? WHERE id=?",
     [now(), archiveId],
@@ -611,13 +619,19 @@ async function settleArchiveIfInTrash(
 async function settleTrashMovedArchives(ids: number[]): Promise<number> {
   if (ids.length === 0) return 0;
   const ph = ids.map(() => "?").join(", ");
-  const rows = await store.query<{ id: number | string; path: string }>(
-    `SELECT id, path FROM archives WHERE status='extracting' AND id IN (${ph})`,
+  const rows = await store.query<{
+    id: number | string;
+    path: string;
+    run_trash: string | null;
+  }>(
+    `SELECT a.id, a.path, r.trash_subdir AS run_trash
+     FROM archives a LEFT JOIN runs r ON r.id = a.last_run_id
+     WHERE a.status='extracting' AND a.id IN (${ph})`,
     ids,
   );
   if (rows.length === 0) return 0;
-  const trash = parseTrashSubdir((await getSetting("trash_subdir", TRASH)) ?? TRASH);
-  if (!trash) return 0;
+  // Legacy runs have no stored value; those fall back to the current setting.
+  const fallback = parseTrashSubdir((await getSetting("trash_subdir", TRASH)) ?? TRASH);
   let rc: Rclone;
   try {
     rc = await Rclone.fromSettings();
@@ -626,6 +640,8 @@ async function settleTrashMovedArchives(ids: number[]): Promise<number> {
   }
   let settled = 0;
   for (const row of rows) {
+    const trash = parseTrashSubdir(row.run_trash ?? "") ?? fallback;
+    if (!trash) continue;
     if (
       await settleArchiveIfInTrash(
         Number(row.id),
@@ -764,7 +780,6 @@ export async function finalizeCurrentRun(reason: string): Promise<number> {
 
 export async function runEngine(): Promise<void> {
   if (engineState.running) return;
-  engineState.running = true;
   engineState.lastError = "";
   engineState.runId = 0;
   engineState.currentCommand = "";
@@ -891,8 +906,8 @@ export async function runEngine(): Promise<void> {
   const startedAt = now();
   try {
     runRowId = await store.insertReturningId(
-      "INSERT INTO runs(started_at, total) VALUES(?, 0)",
-      [startedAt],
+      "INSERT INTO runs(started_at, total, trash_subdir) VALUES(?, 0, ?)",
+      [startedAt, trashSubdirValidated ?? ""],
     );
   } catch (e) {
     // The database is unreachable; nothing can be persisted. Surface
@@ -939,6 +954,9 @@ export async function runEngine(): Promise<void> {
   resetCancelCache();
 
   try {
+    // Only the guarded region owns the running flag; a throw in the preflight
+    // above must not leave later starts blocked. The finally clears it.
+    engineState.running = true;
     const resumeEnabled = (cfg["resume"] ?? "1") === "1";
     const recovered = await recoverStale(resumeEnabled, undefined, runRowId, true);
     if (recovered > 0) {
@@ -1043,9 +1061,12 @@ export async function runEngine(): Promise<void> {
     const rawBuffer = cfg["rclonex_archive_buffer_size"] ?? "16777216";
     const rclonexBufferSize = Number(rawBuffer);
     const rclonexFlags: string[] = ["--archive-skip-existing"];
-    if (rclonexPasswordEnabled && rclonexPassword) {
-      rclonexFlags.push("--archive-password", rclonexPassword);
-    }
+    // rclonex binds --archive-password to RCLONE_ARCHIVE_PASSWORD. Passing it
+    // as an argument would expose the secret in argv and in the command log.
+    const rclonexEnv =
+      rclonexPasswordEnabled && rclonexPassword
+        ? { RCLONE_ARCHIVE_PASSWORD: rclonexPassword }
+        : undefined;
     if (!Number.isFinite(rclonexBufferSize) || rclonexBufferSize < 0) {
       logger.warn(
         `rclonex_archive_buffer_size is invalid (${rawBuffer}); the buffer override is ignored`,
@@ -1607,6 +1628,7 @@ export async function runEngine(): Promise<void> {
               ref,
               statsTracker(runRowId, job),
               rclonexRc ? rclonexFlags : undefined,
+              rclonexRc ? rclonexEnv : undefined,
             ),
           {
             label: `extract ${rel}`,

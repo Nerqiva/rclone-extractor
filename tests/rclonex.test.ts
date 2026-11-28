@@ -59,7 +59,7 @@ exit 0
 echo "rclone $*" >> "${rcloneLog}"
 ${common}`;
   const rclonexScript = `#!/bin/sh
-echo "rclonex $*" >> "${rclonexLog}"
+echo "rclonex $* pass=\${RCLONE_ARCHIVE_PASSWORD:-}" >> "${rclonexLog}"
 ${common}`;
   writeFileSync(join(binDir, "rclone"), rcloneScript);
   writeFileSync(join(binDir, "rclonex"), rclonexScript);
@@ -169,17 +169,18 @@ test("rclonex flags land on the extraction command line", async () => {
   await runEngine();
   const rxLog = readLog(rclonexLog);
   expect(rxLog).toContain("--archive-window-size 4194304");
-  expect(rxLog).toContain("--archive-password hunter2");
-  // Each flag must appear once per extraction command. A previous version
-  // appended runtime rclonex flags twice, once in args and once as extra.
+  // The secret reaches the child through the env var rclonex binds to
+  // --archive-password, never through argv (where ps and the log can see it).
   const extracts = rxLog.split("\n").filter((l) => l.includes("archive extract"));
   expect(extracts.length).toBeGreaterThan(0);
   for (const line of extracts) {
+    expect(line).toContain("pass=hunter2");
+    expect(line).not.toContain("--archive-password");
     expect(line.split("--archive-window-size").length - 1).toBe(1);
-    expect(line.split("--archive-password").length - 1).toBe(1);
   }
   const rcLog = readLog(rcloneLog);
   expect(rcLog).not.toContain("--archive-password");
+  expect(rcLog).not.toContain("hunter2");
   await setSetting("rclonex_archive_buffer_size", "0");
   await setSetting("rclonex_archive_password_enabled", "0");
 });

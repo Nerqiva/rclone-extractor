@@ -82,6 +82,13 @@ function minimalEnv(): Record<string, string> {
   return out;
 }
 
+/** An error from the OS trying to start a binary, as opposed to a bad exit. */
+export type SpawnFailure = Error & { spawnFailure?: boolean };
+
+export function isSpawnFailure(e: unknown): boolean {
+  return Boolean((e as SpawnFailure | null)?.spawnFailure);
+}
+
 function spawnBinary(
   bin: string,
   args: string[],
@@ -121,12 +128,13 @@ function spawnBinary(
   } catch (e) {
     // Error text only; the binary name decides which env var we suggest.
     const binEnv = bin.includes("rclonex") ? "RCLONEX_BIN" : "RCLONE_BIN";
-    const wrapped = new Error(describeSpawnError(e, bin, binEnv)) as Error & {
+    const wrapped = new Error(describeSpawnError(e, bin, binEnv)) as SpawnFailure & {
       code?: string;
     };
     // Keep the original posix_spawn code so callers can format it without
     // nesting the already-friendly message inside itself.
     wrapped.code = (e as { code?: string } | undefined)?.code;
+    wrapped.spawnFailure = true;
     throw wrapped;
   }
 }
@@ -869,6 +877,7 @@ export class Rclone {
     ref: RcloneRef,
     onStats?: (stats: ExtractStats) => void,
     extra: string[] = [],
+    env?: Record<string, string>,
   ): Promise<Outcome> {
     const full = [...this.confArgs(), ...args, ...extra];
     const command = this.announce(full);
@@ -877,6 +886,7 @@ export class Rclone {
       stdout: "pipe",
       stderr: "pipe",
       owner: this.procOwner ?? undefined,
+      env,
     });
     // Output is streamed to the archive log in bounded batches instead of
     // buffered whole; only the tail is kept for the returned Outcome.
@@ -955,6 +965,7 @@ export class Rclone {
     ref: RcloneRef,
     onStats?: (stats: ExtractStats) => void,
     extraFlags: string[] = [],
+    env?: Record<string, string>,
   ): Promise<Outcome> {
     assertSafeRel(rel);
     const args = [
@@ -970,10 +981,13 @@ export class Rclone {
       "--log-level",
       "INFO",
     ];
-    return this.streamTransfer(args, ref, onStats, [
-      ...this.extraArgs("archive extract"),
-      ...extraFlags,
-    ]);
+    return this.streamTransfer(
+      args,
+      ref,
+      onStats,
+      [...this.extraArgs("archive extract"), ...extraFlags],
+      env,
+    );
   }
 
   async promote(
@@ -1120,10 +1134,12 @@ export class Rclone {
   }
 
   /**
-   * True when `root/<rel>` exists and is non-empty. Used to refuse webapp
-   * moves (delete/restore) that would overwrite something already in place.
+   * True when `root/<rel>` exists and is non-empty, false when lsl confirms
+   * it is absent, null when the probe itself failed. Rclone uses exit 3 for
+   * DirNotFound and 4 for FileNotFound; other non-zero exits are failures.
+   * Callers that would drop data must check for `false`, not a falsy value.
    */
-  async existsPath(rel: string): Promise<boolean> {
+  async existsPath(rel: string): Promise<boolean | null> {
     assertSafeRel(rel);
     const args = [
       ...this.confArgs(),
@@ -1140,7 +1156,9 @@ export class Rclone {
       new Response(proc.stdout).text(),
       proc.exited,
     ]);
-    return code === 0 && out.trim().length > 0;
+    if (code === 3 || code === 4) return false;
+    if (code !== 0) return null;
+    return out.trim().length > 0;
   }
 
   /**

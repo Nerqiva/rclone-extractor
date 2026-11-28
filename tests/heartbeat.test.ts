@@ -10,8 +10,8 @@ delete process.env.DATABASE_URL;
 const markDir = join(base, "markers");
 mkdirSync(markDir, { recursive: true });
 
-// Mock rclone: `lsl <...>/trash/stuck.zip` succeeds when the marker file
-// exists, everything else fails loudly (or exits 0 for non-lsf calls).
+// Mock rclone: exit 3 means confirmed absence, exit 0 with output means the
+// path exists. Only the trash copy appears when the marker file exists.
 const binDir = join(base, "bin");
 mkdirSync(binDir, { recursive: true });
 const scanRoot = join(base, "scan");
@@ -20,10 +20,10 @@ const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsl" ]; then
   case "$*" in
-    *stuck*)
+    */trash/stuck*)
       if [ -f "${markDir}/stuck" ]; then printf '5 t f.txt\\n'; exit 0; fi
-      exit 1 ;;
-    *) exit 1 ;;
+      exit 3 ;;
+    *) exit 3 ;;
   esac
 fi
 exit 0

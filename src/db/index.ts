@@ -86,6 +86,7 @@ async function initDbOnce(): Promise<void> {
   await migrateRunsErrorKind();
   await migrateRunsLastState();
   await migrateRunsLastTouch();
+  await migrateRunsTrashSubdir();
   await migrateBackfillRunOutcome();
   await migrateDropLogs();
   await migrateDropLogLinesSeq();
@@ -302,6 +303,17 @@ async function migrateRunsLastTouch(): Promise<void> {
   if (await columnExists("runs", "last_touch_at")) return;
   await store.run("ALTER TABLE runs ADD COLUMN last_touch_at TEXT");
   console.log("migrated: added runs.last_touch_at");
+}
+
+/**
+ * Pin each run to the trash_subdir it started with. Crash recovery must look
+ * where that run actually moved archives, not at a setting changed mid-run.
+ * NULL on legacy runs means recovery falls back to the current setting.
+ */
+async function migrateRunsTrashSubdir(): Promise<void> {
+  if (await columnExists("runs", "trash_subdir")) return;
+  await store.run("ALTER TABLE runs ADD COLUMN trash_subdir TEXT");
+  console.log("migrated: added runs.trash_subdir");
 }
 
 /**

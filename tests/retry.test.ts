@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { spawnSync } from "node:child_process";
 
 /**
  * Retry behavior is driven through a real engine run with stub binaries. The
@@ -329,3 +330,55 @@ test("a hard stop during cooldown aborts the wait and re-queues immediately", as
   expect(count(readLog(rclonexLog), "archive extract")).toBe(1);
   expect(await archiveRow("one.zip")).toEqual({ status: "queued", errorKind: null });
 }, 15_000);
+
+test("a binary that cannot start fails once instead of cooling down and retrying", () => {
+  const probe = `
+import { initDb, store, setSetting } from "./src/db";
+import { readAll } from "./src/log";
+import { runEngine, engineState } from "./src/engine";
+await initDb();
+await setSetting("scan_root", process.env.SCAN_ROOT);
+await setSetting("min_archive_size", "0");
+await setSetting("max_archive_size", "0");
+await setSetting("retry_cooldown_seconds", "60");
+const started = Date.now();
+await runEngine();
+const row = await store.get1("SELECT status, error_kind FROM archives WHERE path='one.zip'");
+const lines = await readAll({ scope: "run", refId: engineState.runId, kind: "main" });
+console.log("PROBE " + JSON.stringify({
+  ms: Date.now() - started,
+  status: row?.status,
+  errorKind: row?.error_kind,
+  log: lines.join("\\n"),
+}));
+await store.close();
+`;
+  const result = spawnSync(process.execPath, ["-e", probe], {
+    cwd: join(__dirname, ".."),
+    env: {
+      ...process.env,
+      RCLONEX_BIN: join(base, "bin", "no-such-rclonex"),
+      DATA_DIR: join(base, "spawn-data"),
+      SCAN_ROOT: join(base, "scan"),
+      DATABASE_URL: "",
+    },
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe("");
+  const line = result.stdout.split("\n").find((l) => l.startsWith("PROBE "));
+  expect(line).toBeTruthy();
+  const state = JSON.parse(line!.slice("PROBE ".length)) as {
+    ms: number;
+    status: string;
+    errorKind: string;
+    log: string;
+  };
+  expect(state.status).toBe("failed");
+  expect(state.errorKind).toBe("spawn");
+  // Four attempts with 60/120/240s cooldowns would take ~420 seconds.
+  expect(state.ms).toBeLessThan(10_000);
+  expect(state.log).not.toContain("retry 1/3");
+  expect(state.log).toContain("could not start rclonex");
+}, 25_000);
