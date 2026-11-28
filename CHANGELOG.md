@@ -183,6 +183,12 @@ to `main`.
   `tests/asset.test.ts`.
 
 ### Fixed
+- **The Skipping… pill is centered in the job card footer.** It no longer sits
+  higher than the neighbouring Log view button.
+- **Skip archive is now covered through the real route.** A test posts
+  `/run/skip` during an in-flight extraction and asserts the process is killed
+  before promote or trash, leaving the archive queued.
+  `tests/skip-inflight.test.ts` covers it.
 - **Skip controls stay skipped in the UI.** Skip listing and Skip inspection
   now render a skipping note, and Skip archive marks its job card **Skipping…**
   in the progress panel. Skip inspection posts the inspected archive's id, so
