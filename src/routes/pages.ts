@@ -109,20 +109,22 @@ pages.get("/config", async (c) => {
   return c.html(layout("Configuration", (await configForm()) + extra, "config", csrf, "Settings, secrets, backup and maintenance."));
 });
 
+type LogRunRow = {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  total: number;
+  done: number;
+  failed: number;
+  skipped: number;
+  interrupted: number | null;
+  interrupted_reason: string | null;
+  outcome: string | null;
+  error_kind: string | null;
+};
+
 pages.get("/logs", async (c) => {
-  const runs = await store.query<{
-    id: number;
-    started_at: string;
-    finished_at: string | null;
-    total: number;
-    done: number;
-    failed: number;
-    skipped: number;
-    interrupted: number | null;
-    interrupted_reason: string | null;
-    outcome: string | null;
-    error_kind: string | null;
-  }>(
+  const runs = await store.query<LogRunRow>(
     "SELECT id, started_at, finished_at, total, done, failed, skipped, interrupted, interrupted_reason, outcome, error_kind FROM runs ORDER BY id DESC LIMIT 50",
   );
 
@@ -130,26 +132,35 @@ pages.get("/logs", async (c) => {
 
   const running = engineState.running && engineState.runId > 0;
   const asked = Number(c.req.query("run") ?? "");
-  let selectedId = running
-    ? engineState.runId
-    : Number.isFinite(asked) && asked > 0
-      ? asked
-      : Number(runs[0]?.id ?? 0);
-  if (!runs.some((r) => Number(r.id) === selectedId)) {
-    selectedId = Number(runs[0]?.id ?? 0);
+  const askedId = Number.isFinite(asked) && asked > 0 ? asked : 0;
+  const wantId = running ? engineState.runId : askedId;
+
+  let selected = wantId > 0
+    ? runs.find((r) => Number(r.id) === wantId) ?? null
+    : runs[0] ?? null;
+  // A session older than the recent-50 list is fetched by id rather than
+  // replaced with whatever happens to be the newest run.
+  if (!selected && wantId > 0) {
+    selected = await store.get1<LogRunRow>(
+      "SELECT id, started_at, finished_at, total, done, failed, skipped, interrupted, interrupted_reason, outcome, error_kind FROM runs WHERE id = ?",
+      [wantId],
+    );
   }
 
+  const tabRunId = selected ? Number(selected.id) : wantId;
   const tabs = `<div class="log-tabs">
-    <a class="log-tab${isArchivesTab ? "" : " active"}" href="/logs?run=${selectedId}&amp;tab=main">Run log</a>
-    <a class="log-tab${isArchivesTab ? " active" : ""}" href="/logs?run=${selectedId}&amp;tab=archives">Archives</a>
+    <a class="log-tab${isArchivesTab ? "" : " active"}" href="/logs?run=${tabRunId}&amp;tab=main">Run log</a>
+    <a class="log-tab${isArchivesTab ? " active" : ""}" href="/logs?run=${tabRunId}&amp;tab=archives">Archives</a>
   </div>`;
 
-  if (runs.length === 0) {
+  if (!selected) {
+    const message = wantId > 0
+      ? `<p class="muted">Run #${wantId} was not found. It may have been cleared.</p><a class="btn small" href="/logs">Back to logs</a>`
+      : `<p class="muted">No runs yet. Start a task from the Progress page.</p>`;
     return c.html(
       layout(
         "Logs",
-        `<div class="log-toolbar">${tabs}</div>
-         <div class="card"><p class="muted">No runs yet. Start a task from the Progress page.</p></div>`,
+        `<div class="log-toolbar">${tabs}</div><div class="card">${message}</div>`,
         "logs",
         csrfFor(c),
         "Raw output of each run.",
@@ -157,8 +168,8 @@ pages.get("/logs", async (c) => {
     );
   }
 
-  const selected = runs.find((r) => Number(r.id) === selectedId) ?? runs[0];
-  const isLive = running && Number(selected.id) === engineState.runId;
+  const selectedId = Number(selected.id);
+  const isLive = running && selectedId === engineState.runId;
 
   const { entries, lastId } = isArchivesTab
     ? { entries: [], lastId: 0 }
@@ -180,7 +191,10 @@ pages.get("/logs", async (c) => {
   const durLabel = (secs: number, fallback: string): string =>
     secs > 0 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : fallback;
 
-  const options = runs
+  const runOptions = runs.some((r) => Number(r.id) === selectedId)
+    ? runs
+    : [selected, ...runs];
+  const options = runOptions
     .map((r) => {
       const durStr = durLabel(runSecs(r), "…");
       return `<option value="${r.id}"${Number(r.id) === selectedId ? " selected" : ""}>Run #${r.id} · ${esc(fmtDisplayTime(r.started_at, true))} · ${durStr} · ${r.done} done</option>`;
@@ -247,7 +261,7 @@ pages.get("/logs", async (c) => {
       </span>
     </div>`
     : `<div class="log-actions" role="toolbar" aria-label="Log actions">
-      ${isLive ? `<button class="btn small" type="button" data-live-toggle="log" aria-pressed="true" title="Toggle live preview">Live preview</button>` : ""}
+      ${isLive ? `<button class="btn small" type="button" data-live-toggle="log" aria-pressed="true" title="Switch between live preview and manual view">Live preview</button>` : ""}
       <span class="log-actions-right">
         <button class="btn small" type="button" data-copy-url="${esc(downloadHref)}">Copy all</button>
         <a class="btn small ghost" href="${esc(downloadHref)}">Download log</a>
@@ -285,7 +299,7 @@ pages.get("/errors", async (c) => {
   const body = `<h2 class="section-title" style="margin-top:0">Failed archives ${info("Archives that failed in this run, newest first. Each card shows the failed stage; Log view opens the per-archive output with stage markers.", "Failed archives")}</h2>
     <div class="log-actions" role="toolbar" aria-label="Error actions">
       ${running ? `<span class="pill warn" id="livePill">live</span>` : ""}
-      ${running ? `<button class="btn small" type="button" data-live-toggle="errors" aria-pressed="true" title="Toggle live preview">Live preview</button>` : ""}
+      ${running ? `<button class="btn small" type="button" data-live-toggle="errors" aria-pressed="true" title="Switch between live preview and manual view">Live preview</button>` : ""}
       <button class="btn small" type="button" data-copy-table="#errorCards">Copy all errors</button>
     </div>
     <div id="errorCards" data-live="${running ? "1" : "0"}">${renderFailureCards(rows)}</div>

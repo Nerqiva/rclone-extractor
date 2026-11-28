@@ -185,6 +185,7 @@ test("Logs page offers a live-preview toggle for a running session", async () =>
   expect(body).toContain('data-live="1"');
   expect(body).toContain('data-live-toggle="log"');
   expect(body).toContain("Live preview");
+  expect(body).toContain('title="Switch between live preview and manual view"');
 });
 
 test("Errors page offers a live-preview toggle while a task runs", async () => {
@@ -195,6 +196,33 @@ test("Errors page offers a live-preview toggle while a task runs", async () => {
   expect(body).toContain('id="errorCards"');
   expect(body).toContain('data-live="1"');
   expect(body).toContain('data-live-toggle="errors"');
+  expect(body).toContain('title="Switch between live preview and manual view"');
+});
+
+test("an unknown run id is reported instead of showing a different session", async () => {
+  const res = await app.request("/logs?run=999999");
+  expect(res.status).toBe(200);
+  const body = await res.text();
+  expect(body).toContain("Run #999999 was not found");
+  expect(body).toContain("Back to logs");
+  expect(body).not.toContain('id="logViewer"');
+});
+
+test("a session older than the recent-50 picker is loaded by id", async () => {
+  const db = await import("../src/db");
+  const ts = new Date().toISOString();
+  for (let id = 988000; id <= 988050; id++) {
+    await db.store.run(
+      "INSERT INTO runs(id, started_at, total) VALUES(?, ?, 0)",
+      [id, ts],
+    );
+  }
+  const res = await app.request("/logs?run=988000");
+  expect(res.status).toBe(200);
+  const body = await res.text();
+  expect(body).toContain("Run #988000 ·");
+  expect(body).not.toContain("Run #988000 was not found");
+  expect(body).toContain('<option value="988000" selected>');
 });
 
 test("Errors page renders failures and one Skipped section", async () => {

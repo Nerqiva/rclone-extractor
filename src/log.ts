@@ -11,6 +11,14 @@ export const LOG_TAIL_LIMIT = 300;
 
 export const LOG_EXPORT_LIMIT = 50_000;
 
+// HTML fragments render one element per entry, so they stay far below the
+// plain-text export cap. A full log is always one download away.
+export const LOG_FRAGMENT_LIMIT = 2_000;
+
+// Retention keeps a bounded history and removes at most one batch per boot.
+export const LOG_RETENTION_LIMIT = 100_000;
+export const LOG_PRUNE_BATCH = 5_000;
+
 /** Neutral delimiter written into archive logs before each command's output. */
 export const COMMAND_SEPARATOR = "---";
 
@@ -132,14 +140,29 @@ function renderLogEntries(rows: LogRow[]): RenderedEntry[] {
   return entries;
 }
 
-export class Logger {
-  // Writes are serialized through this chain so the order they hit the
-  // database matches call order. With a Postgres pool, concurrent inserts
-  // can otherwise land out of order and polls cursoring on `id` permanently
-  // skip lines.
-  private chain: Promise<void> = Promise.resolve();
-  private static pending = new Set<Promise<void>>();
+// Every log insert shares this chain, whether it comes from a Logger or from
+// insertLogLines. A Postgres pool can commit a later transaction before an
+// earlier single INSERT, so two independent chains assign ids out of call
+// order and an `id > after` poll permanently skips the late line.
+let writeChain: Promise<void> = Promise.resolve();
+const pendingWrites = new Set<Promise<void>>();
 
+function serializeWrite(task: () => Promise<void>): Promise<void> {
+  const result = writeChain.then(task);
+  // One failure must not stall every write that follows it.
+  writeChain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  pendingWrites.add(result);
+  void result.then(
+    () => pendingWrites.delete(result),
+    () => pendingWrites.delete(result),
+  );
+  return result;
+}
+
+export class Logger {
   constructor(private ref: LogRef) {}
 
   info(msg: string): void {
@@ -164,16 +187,16 @@ export class Logger {
   }
 
   flush(): Promise<void> {
-    return this.chain;
+    return writeChain;
   }
 
   static async flushAll(): Promise<void> {
-    await Promise.allSettled([...Logger.pending]);
+    await Promise.allSettled([...pendingWrites]);
   }
 
   private write(level: string | null, line: string): void {
     const ts = new Date().toISOString();
-    const insert = this.chain.then(async () => {
+    void serializeWrite(async () => {
       try {
         await store.run(
           "INSERT INTO log_lines(scope, ref_id, kind, ts, level, line) VALUES(?, ?, ?, ?, ?, ?)",
@@ -183,9 +206,6 @@ export class Logger {
         console.error("log write failed:", String(e));
       }
     });
-    this.chain = insert;
-    Logger.pending.add(insert);
-    void insert.finally(() => Logger.pending.delete(insert));
   }
 }
 
@@ -219,20 +239,77 @@ export async function insertLogLines(
 ): Promise<void> {
   if (lines.length === 0) return;
   const ts = new Date().toISOString();
-  await store.transaction(async (tx) => {
-    for (const line of lines) {
-      await tx.run(
-        "INSERT INTO log_lines(scope, ref_id, kind, ts, level, line) VALUES(?, ?, ?, ?, ?, ?)",
-        [ref.scope, ref.refId, ref.kind, ts, null, line],
-      );
-    }
+  await serializeWrite(async () => {
+    await store.transaction(async (tx) => {
+      for (const line of lines) {
+        await tx.run(
+          "INSERT INTO log_lines(scope, ref_id, kind, ts, level, line) VALUES(?, ?, ?, ?, ?, ?)",
+          [ref.scope, ref.refId, ref.kind, ts, null, line],
+        );
+      }
+    });
   });
 }
 
-export async function readAll(ref: LogRef): Promise<string[]> {
+export interface LogExport {
+  lines: string[];
+  truncated: boolean;
+}
+
+/**
+ * Take the newest rows, then reverse them back into chronological order. The
+ * extra row fetched past the cap is what tells us older lines were dropped.
+ */
+export async function readAllExport(ref: LogRef): Promise<LogExport> {
   const rows = await store.query<LogRow>(
-    "SELECT ts, level, line FROM log_lines WHERE scope=? AND ref_id=? AND kind=? ORDER BY id ASC LIMIT 50000",
-    [ref.scope, ref.refId, ref.kind],
+    "SELECT ts, level, line FROM log_lines WHERE scope=? AND ref_id=? AND kind=? ORDER BY id DESC LIMIT ?",
+    [ref.scope, ref.refId, ref.kind, LOG_EXPORT_LIMIT + 1],
   );
-  return rows.map(formatRow);
+  const truncated = rows.length > LOG_EXPORT_LIMIT;
+  if (truncated) rows.length = LOG_EXPORT_LIMIT;
+  rows.reverse();
+  return { lines: rows.map(formatRow), truncated };
+}
+
+export async function readAll(ref: LogRef): Promise<string[]> {
+  return (await readAllExport(ref)).lines;
+}
+
+export interface PruneOptions {
+  keep?: number;
+  batch?: number;
+  activeRunIds?: number[];
+}
+
+/** Drop the oldest log lines in one bounded batch, never touching a live run. */
+export async function pruneOldLogs(options: PruneOptions = {}): Promise<number> {
+  const keep = options.keep ?? LOG_RETENTION_LIMIT;
+  const batch = options.batch ?? LOG_PRUNE_BATCH;
+  if (!Number.isFinite(keep) || keep <= 0 || !Number.isFinite(batch) || batch <= 0) {
+    return 0;
+  }
+  const cutoffRow = await store.get1<{ id: number | string }>(
+    "SELECT id FROM log_lines ORDER BY id DESC LIMIT 1 OFFSET ?",
+    [Math.floor(keep)],
+  );
+  if (!cutoffRow) return 0;
+  const cutoff = Number(cutoffRow.id);
+  const active = (options.activeRunIds ?? [])
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .map((n) => Math.floor(n));
+  const activeSql = active.length
+    ? ` AND NOT (scope = 'run' AND ref_id IN (${active.map(() => "?").join(", ")}))` +
+      ` AND NOT (scope = 'archive' AND ref_id IN (SELECT id FROM archives WHERE last_run_id IN (${active.map(() => "?").join(", ")})))`
+    : "";
+  const victims = await store.query<{ id: number | string }>(
+    `SELECT id FROM log_lines WHERE id <= ?${activeSql} ORDER BY id ASC LIMIT ?`,
+    [cutoff, ...active, ...active, Math.floor(batch)],
+  );
+  if (victims.length === 0) return 0;
+  const ids = victims.map((v) => Number(v.id));
+  await store.run(
+    `DELETE FROM log_lines WHERE id IN (${ids.map(() => "?").join(", ")})`,
+    ids,
+  );
+  return ids.length;
 }

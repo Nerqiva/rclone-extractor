@@ -8,7 +8,7 @@ import { checkRclone, checkRclonex, Rclone, killActiveProcs } from "./rclone";
 import { tmpRootPath } from "./tmpdir";
 import { loadTmpDirSettings } from "./tmpsweep";
 import { auth, authMiddleware, csrfMiddleware } from "./routes/auth";
-import { Logger } from "./log";
+import { Logger, pruneOldLogs } from "./log";
 import { pages } from "./routes/pages";
 import { dashboard } from "./routes/dashboard";
 import { actions } from "./routes/actions";
@@ -53,13 +53,21 @@ async function bootChecks(): Promise<void> {
     );
   }
 
+  const activeRunIds = await liveRunIds();
+  try {
+    const pruned = await pruneOldLogs({ activeRunIds: [...activeRunIds] });
+    if (pruned > 0) console.log(`boot: pruned ${pruned} old log line(s)`);
+  } catch (e) {
+    console.warn(`boot: log retention failed: ${String(e)}`);
+  }
+
   const tmpBoot = await loadTmpDirSettings();
   if (tmpBoot.spec) {
     try {
       const rcBoot = await Rclone.fromSettings();
       const res = await rcBoot.purgeStaleTemp(
         tmpRootPath(tmpBoot.scanRoot, tmpBoot.spec),
-        await liveRunIds(),
+        activeRunIds,
       );
       if (res.purged.length) {
         console.log(`boot: purged ${res.purged.length} stale temp dir(s): ${res.purged.join(", ")}`);

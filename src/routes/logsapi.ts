@@ -1,6 +1,13 @@
 import { Hono } from "hono";
 import { store, getSetting } from "../db";
-import { tailRendered, readAll, insertLogLines, LOG_TAIL_LIMIT, LOG_EXPORT_LIMIT } from "../log";
+import {
+  tailRendered,
+  readAllExport,
+  insertLogLines,
+  LOG_TAIL_LIMIT,
+  LOG_EXPORT_LIMIT,
+  LOG_FRAGMENT_LIMIT,
+} from "../log";
 import { engineState } from "../engine";
 import { baseNameOf, positiveId } from "../domain";
 import { liveArchiveStates } from "../live";
@@ -33,6 +40,9 @@ function kindOf(value: string | undefined): "main" | "errors" {
 function noStore(c: { header: (name: string, value: string) => void }): void {
   c.header("Cache-Control", "no-store");
 }
+
+const TRUNC_NOTICE =
+  `[log truncated: only the most recent ${LOG_EXPORT_LIMIT} lines are included; older lines omitted]`;
 
 logsapi.get("/logs/fragment", async (c) => {
   noStore(c);
@@ -102,10 +112,10 @@ logsapi.get("/download/run/:id", async (c) => {
   const id = positiveId(c.req.param("id"));
   const kind = kindOf(c.req.query("kind"));
   if (id === null) return c.text("not found", 404);
-  const lines = await readAll({ scope: "run", refId: id, kind });
+  const { lines, truncated } = await readAllExport({ scope: "run", refId: id, kind });
   if (lines.length === 0) return c.text("not found", 404);
   const suffix = kind === "errors" ? "-errors" : "";
-  return new Response(lines.join("\n") + "\n", {
+  return new Response(lines.join("\n") + "\n" + (truncated ? `${TRUNC_NOTICE}\n` : ""), {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Content-Disposition": `attachment; filename="run-${id}${suffix}.log"`,
@@ -113,10 +123,10 @@ logsapi.get("/download/run/:id", async (c) => {
   });
 });
 
-function limitParam(raw: string | undefined, fallback: number): number {
+function limitParam(raw: string | undefined, fallback: number, max = LOG_EXPORT_LIMIT): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return fallback;
-  return Math.min(Math.floor(n), LOG_EXPORT_LIMIT);
+  return Math.min(Math.floor(n), max);
 }
 
 /**
@@ -136,19 +146,24 @@ logsapi.get("/download/run/:id/all", async (c) => {
   if (!run) return c.text("not found", 404);
 
   const sep = (label: string) => `===== ${label} =====`;
+  const section = (label: string, lines: string[], truncated: boolean): string =>
+    [
+      sep(label),
+      ...(lines.length > 0 ? lines : ["(no log lines recorded)"]),
+      ...(truncated ? [TRUNC_NOTICE] : []),
+    ].join("\n");
   const sections: string[] = [];
-  const main = await readAll({ scope: "run", refId: id, kind: "main" });
-  if (main.length > 0) sections.push([sep(`RUN #${id} — run log`), ...main].join("\n"));
-  const errors = await readAll({ scope: "run", refId: id, kind: "errors" });
-  if (errors.length > 0) sections.push([sep(`RUN #${id} — errors`), ...errors].join("\n"));
+  const main = await readAllExport({ scope: "run", refId: id, kind: "main" });
+  if (main.lines.length > 0) {
+    sections.push(section(`RUN #${id} — run log`, main.lines, main.truncated));
+  }
+  const errors = await readAllExport({ scope: "run", refId: id, kind: "errors" });
+  if (errors.lines.length > 0) {
+    sections.push(section(`RUN #${id} — errors`, errors.lines, errors.truncated));
+  }
   for (const a of await readArchiveLogRows(id)) {
-    const lines = await readAll({ scope: "archive", refId: Number(a.id), kind: "extract" });
-    sections.push(
-      [
-        sep(`ARCHIVE #${a.id} — ${a.path}`),
-        ...(lines.length > 0 ? lines : ["(no log lines recorded)"]),
-      ].join("\n"),
-    );
+    const extract = await readAllExport({ scope: "archive", refId: Number(a.id), kind: "extract" });
+    sections.push(section(`ARCHIVE #${a.id} — ${a.path}`, extract.lines, extract.truncated));
   }
   if (sections.length === 0) return c.text("not found", 404);
   return new Response(sections.join("\n\n") + "\n", {
@@ -163,7 +178,7 @@ logsapi.get("/logs/archive/:id/fragment", async (c) => {
   noStore(c);
   const id = positiveId(c.req.param("id"));
   if (id === null) return c.text("not found", 404);
-  const limit = limitParam(c.req.query("limit"), LOG_EXPORT_LIMIT);
+  const limit = limitParam(c.req.query("limit"), LOG_TAIL_LIMIT, LOG_FRAGMENT_LIMIT);
   const { entries } = await tailRendered(
     { scope: "archive", refId: id, kind: "extract" },
     limit,
@@ -171,10 +186,7 @@ logsapi.get("/logs/archive/:id/fragment", async (c) => {
   if (entries.length === 0) {
     return c.html(`<p class="muted">No log lines for this archive.</p>`);
   }
-  const tail =
-    limit < LOG_EXPORT_LIMIT
-      ? `<p class="muted">Most recent ${limit} lines. <a href="/download/archive/${id}">download the full log</a>.</p>`
-      : "";
+  const tail = `<p class="muted">Most recent ${limit} lines. <a href="/download/archive/${id}">download the full log</a>.</p>`;
   return c.html(`${tail}${entries.map((e) => e.html).join("")}`);
 });
 
@@ -210,9 +222,9 @@ logsapi.get("/download/archive/:id", async (c) => {
   const id = positiveId(c.req.param("id"));
   if (id === null) return c.text("not found", 404);
   const kind = "extract" as const;
-  const lines = await readAll({ scope: "archive", refId: id, kind });
+  const { lines, truncated } = await readAllExport({ scope: "archive", refId: id, kind });
   if (lines.length === 0) return c.text("not found", 404);
-  return new Response(lines.join("\n") + "\n", {
+  return new Response(lines.join("\n") + "\n" + (truncated ? `${TRUNC_NOTICE}\n` : ""), {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Content-Disposition": `attachment; filename="archive-${id}-${kind}.log"`,

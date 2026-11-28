@@ -86,3 +86,24 @@ test("staged command markers render a colour-coded stage chip", async () => {
   expect(html).toContain("raw output line");
   expect(html).toContain("Moving to trash");
 });
+
+test("logger writes and bulk inserts share one id-ordered write chain", async () => {
+  const ref = { scope: "run" as const, refId: 987005, kind: "main" as const };
+  const { insertLogLines } = await import("../src/log");
+  const logger = new Logger(ref);
+  logger.info("logger-1");
+  await insertLogLines(ref, ["bulk-1"]);
+  logger.info("logger-2");
+  await insertLogLines(ref, ["bulk-2"]);
+  await logger.flush();
+  await Logger.flushAll();
+  const rows = await store.query<{ line: string }>(
+    "SELECT line FROM log_lines WHERE scope='run' AND ref_id=987005 AND kind='main' ORDER BY id ASC",
+  );
+  expect(rows.map((r) => r.line)).toEqual([
+    "logger-1",
+    "bulk-1",
+    "logger-2",
+    "bulk-2",
+  ]);
+});

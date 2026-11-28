@@ -18,10 +18,13 @@ data.post("/export", async (c) => {
 
   const settings = await allSettings();
   // Deterministic ORDER BY id so a restore replays in stable order.
-  const logLines = await store.query(
-    "SELECT * FROM log_lines ORDER BY id LIMIT ?",
-    [LOG_EXPORT_LIMIT],
+  const logRows = await store.query(
+    "SELECT * FROM log_lines ORDER BY id DESC LIMIT ?",
+    [LOG_EXPORT_LIMIT + 1],
   );
+  const logLinesTruncated = logRows.length > LOG_EXPORT_LIMIT;
+  if (logLinesTruncated) logRows.length = LOG_EXPORT_LIMIT;
+  const logLines = logRows.reverse();
   const payload: Record<string, unknown> = {
     version: 1,
     exported_at: new Date().toISOString(),
@@ -29,7 +32,7 @@ data.post("/export", async (c) => {
     archives: await store.query("SELECT * FROM archives ORDER BY id"),
     runs: await store.query("SELECT * FROM runs ORDER BY id"),
     log_lines: logLines,
-    log_lines_truncated: logLines.length >= LOG_EXPORT_LIMIT,
+    log_lines_truncated: logLinesTruncated,
   };
 
   return new Response(JSON.stringify(payload, null, 2), {

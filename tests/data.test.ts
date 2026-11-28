@@ -161,3 +161,8 @@ test("import rejects a backup whose archive path is not a safe relative path", a
   const row = await db.store.get1("SELECT id FROM archives WHERE id = 990001");
   expect(row).toBeNull();
 });
+
+test("export does not claim truncation for a small log set", async () => {
+  const backup = await exportBackup();
+  expect(backup.log_lines_truncated).toBe(false);
+});
