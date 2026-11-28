@@ -211,6 +211,52 @@ to `main`.
   empty so the Docker image refreshes them, the image uses `TZ=UTC`, CI pins
   TypeScript via `bun run typecheck`, and tag pushes build the tagged version
   instead of recomputing a CalVer alpha.
+- **A failed source check no longer deletes the wrong archive on Restore.**
+  `rclone lsf` returning any non-zero exit used to mean "source is gone", so a
+  transient listing failure removed the archive row and its logs. The check is
+  now tri-state and Restore drops the row only when absence is confirmed.
+  `tests/restore.test.ts` covers it.
+- **A stale trash copy no longer finalizes a re-uploaded archive.** Settlement
+  used to mark an archive done when any trash copy existed, even when the
+  source had reappeared in a later run. It now requires both the trash copy and
+  the source's absence. `tests/trash-settle.test.ts` covers both cases.
+- **Crash recovery uses the trash folder pinned at run start.** Recovery used
+  the current `trash_subdir`, so changing it mid-run or before a restart left
+  archives queued. The run now saves the folder it used and recovery reads it
+  from that row. `tests/recover.test.ts` covers it.
+- **A binary that cannot spawn is not retried.** A missing rclonex used to get
+  four extract attempts and a 420-second cooldown at the default settings.
+  Spawn failures now fail immediately. `tests/retry.test.ts` covers it.
+- **A preflight failure no longer blocks every later start.** The engine set
+  its running flag before the guarded region, so a failed opening step left
+  the app unable to start a task. `tests/preflight.test.ts` covers it.
+- **The archive password stays out of process arguments.** It is now exported
+  to rclonex as `RCLONE_ARCHIVE_PASSWORD` and never appears in argv, the
+  redacted command line or the raw command log. `tests/rclonex.test.ts`
+  covers it.
+- **Shallow CI checkouts no longer overwrite a released image tag.** The build
+  job now fetches all history and tags before counting today's tags. A v*
+  push still builds the image with the tag's own version. `tests/ci.test.ts`
+  guards both paths.
+- **Log downloads and exports take the newest lines.** Text downloads used to
+  return the oldest 50,000 lines with no marker. They now take the newest
+  50,000, reverse them, and show a truncation notice; JSON exports keep
+  `log_lines_truncated`. Boot prunes old rows to 100,000 with a 5,000-row
+  batch, skipping active runs. Archive fragments default to 300 lines and cap
+  at 2,000. `tests/log-limit.test.ts` and `tests/log-retention.test.ts` cover it.
+- **List caps and missing runs are visible.** The Archives, Errors and
+  Password tabs say when they hit their 500, 500 and 200 row caps, and
+  `/logs?run=N` says when a run is gone instead of showing the newest one.
+- **Status and accessibility gaps on the main pages are closed.** The side
+  rail follows the run state and a browser notification fires on completion.
+  Failed archives can be retried from the Errors page, archive-file downloads
+  say **Download archive**, config Edit, Log view and Restore controls have
+  names, focus moves to the saved note after a config save, open tips survive
+  polling, and the progress bar and confirm dialog have real labels.
+- **The README drift guard now covers stored settings.** It derives names from
+  `setSetting` call sites instead of a short hardcoded list. `tests/ci.test.ts`
+  and `tests/claimskip.test.ts` also cover the CI fetch settings and the
+  public queue-skip path.
 - **`sort_by` and `sort_dir` now decide the whole run.** The scan used to stop
   as soon as `queue_max` new archives were seen, so a size-descending sort only
   ordered those first files and larger archives listed later were never queued.

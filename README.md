@@ -49,16 +49,15 @@ scan  →  extract  →  promote  →  trash
 - **Scan any rclone remote** (S3, SFTP, Google Drive, local path, …) for
   supported archives: `.zip .tar .tar.gz .tgz .taz .tar.bz2 .tb2 .tbz .tbz2
   .tz2 .tar.lz .tar.lz4 .tar.xz .txz .tar.zst .tzst .tar.br .tar.sz .tar.mz`,
-  plus (when RcloneX is enabled) `.rar .7z .iso` and multivolume archives
-  (`.partN.rar`, `.7z.NNN`).
+  plus `.rar .7z .iso` and multivolume archives (`.partN.rar`, `.7z.NNN`).
 - **Extract → promote → trash** pipeline, one archive at a time, fully
   cancellable mid-run.
-- **RcloneX integration** (optional). When enabled, **all** archives are
-  extracted with [Nerqiva/rclonex](https://github.com/Nerqiva/rclonex),
-  including ZIP and TAR. RAR/RAR5, multivolume RAR, 7Z, multivolume 7Z and
-  ISO9660 are queueable only while the setting is on; rclone still handles
-  listing, inspection, promotion, cleanup and trash. Encrypted archives and
-  entry-error tolerance are exposed as Configuration-page checkboxes.
+- **RcloneX extraction**. All archives are extracted with
+  [Nerqiva/rclonex](https://github.com/Nerqiva/rclonex), including ZIP and
+  TAR. RAR/RAR5, multivolume RAR, 7Z, multivolume 7Z and ISO9660 are
+  supported. rclone still handles listing, inspection, promotion, cleanup and
+  trash. The archive password and buffer size are configured on the
+  Configuration page.
 - **Same-series archives in one directory skip pre-inspection**. The first
   archive of one archive family per directory (per run) is inspected before
   extraction; the rest of a similar incremental/decremental series are
@@ -281,7 +280,8 @@ is not affected. Specifically:
 - Everything the run uses is read once at its start and kept for its whole
   lifetime (`scan_root`, limits, sort order, `concurrency`, `trash_subdir`, `tmp_dir`,
   `resume`, `reuse_scan`, `auto_skip_known`, all RcloneX settings, and every
-  `*_extra_flags` field).
+  `*_extra_flags` field). Crash recovery reads `trash_subdir` from the saved
+  run row, so a mid-run change cannot move the trash check to another folder.
 - At its start the run also takes a **private snapshot of `rclone_conf`**
   (a mode-`0600` copy kept for the duration of the run and deleted when it
   ends), so an rclone.conf saved mid-run cannot leak into the in-flight
@@ -317,7 +317,9 @@ strip with queued, active, done, failed, skipped and configured concurrency.
 The **History** section keeps cards for the five most recently finished,
 failed or skipped archives so old results do not crowd the page. Every card
 shows its **Queue ID**. The archive's database id, also used on the Logs and
-Errors pages and for downloads.
+Errors pages and for downloads. The side rail follows the run state, showing
+Idle, Running or Finished. When a run finishes, the app sends a browser
+notification if notifications are allowed.
 
 The queue is hidden by default. **Show Queue (N)** next to Start/Stop opens it
 and lists up to 20 archives per page with Prev/Next controls. Each row shows
@@ -344,7 +346,7 @@ active processes and re-queues every in-flight archive.
 | `DATA_DIR` | `/app/data` | Directory for the SQLite file and the transient `rclone.conf` working copy (falls back to `/tmp/app/data` if not writable for any reason). Only needed when using SQLite or a stored `rclone_conf`. |
 | `BIND` | `0.0.0.0` | HTTP bind address. |
 | `PORT` | `8080` | HTTP port. |
-| `APP_TZ` | *(host timezone)* | IANA timezone used for every time shown in the UI (e.g. `Europe/Berlin`). Defaults to the host's timezone; set it to override. The Docker image sets `TZ=Asia/Omsk`. The database and backups stay in UTC. Invalid values warn at boot and fall back to the host timezone. |
+| `APP_TZ` | *(host timezone)* | IANA timezone used for every time shown in the UI (e.g. `Europe/Berlin`). Defaults to the host's timezone; set it to override. The Docker image sets `TZ=UTC`. The database and backups stay in UTC. Invalid values warn at boot and fall back to the host timezone. |
 
 ### Settings (Configuration page)
 
@@ -367,7 +369,7 @@ active processes and re-queues every in-flight archive.
 | `max_archive_size` | Ignore archives larger than this: they are never queued and are re-evaluated on every run, so raising the limit takes effect immediately. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
 | `auto_skip_known` | Keep reappearing archives classified as a torrent or website dump skipped automatically (default on; they are never re-queued/re-inspected). Uncheck to re-inspect such reappearing archives on later runs. |
 | `reuse_scan` | Skip the remote listing and rebuild the queue from the stored listing (default off). Only applies when the scan root matches the one captured by the last completed scan. Changing the root, or having no stored listing, forces a fresh scan. |
-| `rclonex_archive_password_enabled` + `rclonex_archive_password` | RcloneX flag `--archive-password` (default off): password for encrypted RAR/7Z archives (multivolume sets included). The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
+| `rclonex_archive_password_enabled` + `rclonex_archive_password` | Password for encrypted RAR/7Z archives (multivolume sets included), off by default. It is exported as `RCLONE_ARCHIVE_PASSWORD` to rclonex during extraction, never passed in argv or written to the command log. The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
 | `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. Native 7z and RAR memory comes from the archive dictionary. `0` keeps rclonex's own default. The Configuration page asks for MB/GB. |
 | `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. Sorting covers the whole scan before `queue_max` selects the run, so a size sort can pick archives listed late. |
 | `trash_subdir` | Folder the processed archive is moved into (default `.Trash`). |
@@ -477,13 +479,15 @@ trash:   rclone moveto <ROOT>/<REL> <ROOT>/<trash_subdir>/<REL>
 
 `extract`, `promote` and `trash` are each retried after a failure: four attempts
 in total, with waits of `retry_cooldown_seconds`, twice that and four times
-that (60s, 120s, 240s by default). Listing, inspection, cleanup/purge and
-skipped archives are never retried. Every attempt gets its own `$ <redacted
-command>` marker and raw output block in the archive log, and the run log gets
-one `retry N/3 after Xs: <command> <archive>` line before each wait. The
-Progress page shows the current attempt and the remaining cooldown seconds on
-the active card. Retries react only to API limits and network glitches; they
-are not a workaround for an rclonex limitation. A re-extract reuses the stem
+that (60s, 120s, 240s by default). Listing, inspection, cleanup/purge,
+skipped archives and spawn failures are never retried. Every attempt gets its
+own `$ <redacted command>` marker and raw output block in the archive log, and
+the run log gets one `retry N/3 after Xs: <command> <archive>` line before each
+wait. The Progress page shows the current attempt and the remaining cooldown
+seconds on the active card. Retries react only to API limits and network
+glitches; they are not a workaround for an rclonex limitation. A binary that
+cannot spawn fails immediately instead of consuming four attempts and a long
+cooldown. A re-extract reuses the stem
 temp dir instead of purging it. RcloneX extraction passes
 `--archive-skip-existing`, so files already at the destination with the same
 size are not uploaded again. The resume dir is kept through every retry and
@@ -500,7 +504,7 @@ trash; it is hidden once that stage begins.
 The listing is spawned with `--fast-list` (fewer transactions on remotes that
 need it; a no-op where `lsf -R` already uses ListR), `--ignore-case` and one
 `--include` glob per supported archive extension (RAR/7z/ISO and split
-`name.7z.NNN` volumes only when RcloneX is enabled), plus
+`name.7z.NNN` volumes), plus
 `--min-size`/`--max-size` (bytes, inclusive bounds) mirroring
 `min_archive_size`/`max_archive_size`. rclone applies the
 filters as objects stream in, so far fewer non-archive lines are streamed,
@@ -514,12 +518,12 @@ volumes 2..N too, because globs cannot express "zero or more padding then
 
 `<TMPDIR>` is the configured `tmp_dir` (default `.Rclone-Extractor-tmp`):
 a relative path is resolved under `<ROOT>`, while `remote:path/to/dir` or
-`/abs/local/path` are used as-is. `<TMPDIR>/run_<runid>/<archiveid>/<stem>` so
-two archives with the same filename cannot collide and the sweeper can tell
-the app's directories apart from anything else. The maintenance/boot sweep
-removes stale `run_<digits>` directories inside `<TMPDIR>`. Anything else is
-left alone, including directories owned by a live instance on shared
-Postgres.
+`/abs/local/path` are used as-is. Extracted files live in
+`<TMPDIR>/resume/<archiveid>/<stem>`, so a retry reuses the same tree and two
+archives with the same filename cannot collide. The maintenance/boot sweep
+removes stale resume trees whose archive is no longer eligible for retry.
+Anything else is left alone, including directories owned by a live instance
+on shared Postgres.
 
 Each `*_extra_flags` field is appended only to its own subcommand. Nothing
 leaks into another command, and `--config` is always ignored. All rclone output streams are stored
@@ -608,8 +612,9 @@ TAR; there is no toggle.
   before. Except the "rest of the series" archives of a directory that
   contains multiple same-family archives (see **Content filters**), which
   are classified on the extracted tree like the RcloneX formats.
-- **Flags**: `--archive-password` (encrypted at rest, blank field on save
-  keeps the stored value, **Clear** removes it) and `--archive-window-size`
+- **Flags**: the archive password (encrypted at rest, blank field on save
+  keeps the stored value, **Clear** removes it; exported as
+  `RCLONE_ARCHIVE_PASSWORD`, never in argv) and `--archive-window-size`
   (ranged read cache in bytes; `0` keeps rclonex's own default) are exposed as
   Configuration checkboxes, all **off by default**. Use
   `rclonex_extract_extra_flags` for other `--archive-*`
@@ -825,16 +830,21 @@ button is not possible.
 The **Logs** page opens on the current (latest) session. While a task is
 running, only that live session is shown. When the app is idle, the same log
 window has a session picker so older runs can be viewed without leaving the
-page, plus tabs for the run log and the per-archive logs.
+page, plus tabs for the run log and the per-archive logs. Opening
+`/logs?run=N` for a run that is no longer listed says the run was not found
+instead of showing the newest one.
 
-- The **Archives** tab lists every archive that run processed. Done, failed,
-  skipped, or still in progress. With an inline **Log view** (most recent
-  300 lines; a link downloads the full extraction log), a **Copy log**
-  button and a **Download** button for that archive's raw output. Live
-  sessions refresh the list every 2 seconds. **Download all** exports one
-  text file with the run log, the errors log and every per-archive log of the
-  session, delimited by section headers. A re-run starts that archive's log
-  clean, so it shows only the current run's output.
+- The **Archives** tab lists up to 500 archives that run processed, oldest
+  updates first, and shows a notice when more exist. Done, failed, skipped,
+  or still in progress. With an inline **Log view** (most recent 300 lines;
+  a link downloads the full extraction log), a **Copy log** button and a
+  **Download** button for that archive's raw output. Live sessions refresh
+  the list every 2 seconds. **Download all** exports one text file with the
+  run log, the errors log and every per-archive log of the session, delimited
+  by section headers. A re-run starts that archive's log clean, so it shows
+  only the current run's output.
+- On boot the app prunes old log lines to 100,000 rows, removing at most 5,000
+  rows per boot. Active runs and their archives are kept.
 
 - Polling is **incremental** (`?after=<line-id>`): only new lines are fetched
   and appended. Finishing a run updates the pill but keeps polling available,
@@ -855,13 +865,15 @@ page, plus tabs for the run log and the per-archive logs.
   deployments too.
 - The **Errors** page has a **Failed archives** section and one **Skipped
   archives** section covering password-protected, website/torrent dump, tiny
-  and other informational skips. It has a **Copy all** button for a
-  tab-separated summary. Every card shows its Queue ID and the stage where it
-  stopped; no error lines are inlined. The inline **Log view** opens the same
-  staged command output as the Archives tab, alongside **Copy** for the full
-  archive log and a **Download** button that streams the archive itself, the
-  same as on Skipped archives cards. The run error log also records the
-  redacted command that failed.
+  and other informational skips. A **Retry failed archives** button under
+  Failed archives re-queues failed rows for another run. Failed and password
+  lists show at most 500 and 200 rows and say when more exist. It has a
+  **Copy all** button for a tab-separated summary. Every card shows its Queue
+  ID and the stage where it stopped; no error lines are inlined. The inline
+  **Log view** opens the same staged command output as the Archives tab,
+  alongside **Copy** for the full archive log and a **Download archive**
+  button that streams the archive itself, the same as on Skipped archives
+  cards. The run error log also records the redacted command that failed.
 - The **Skipped archives** section lists every archive that reached a run but
   needs a password (a warning is logged and the run moves
   to the next archive; they are never extracted without one). Each row shows
@@ -973,8 +985,10 @@ GET  /public/*             static files (no auth)
 On the Configuration page:
 
 - **Export JSON** downloads `settings`, `archives`, `runs`, and
-  `log_lines` (capped at 50,000 rows; the export notes `log_lines_truncated`
-  when capped). Secrets (`rclone.conf`, `database_url`) are included only if
+  `log_lines` (the most recent 50,000 rows; the export notes
+  `log_lines_truncated` when capped). Text log downloads also take the most
+  recent 50,000 lines and add a visible truncation marker. Secrets
+  (`rclone.conf`, `database_url`) are included only if
   you tick *include secrets*; they are re-encrypted with the current key on
   import. A legacy `password` setting in an old export is ignored on import;
   so are the `logs` table rows present in pre-cleanup exports.
