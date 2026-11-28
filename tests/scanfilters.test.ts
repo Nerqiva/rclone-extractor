@@ -198,9 +198,10 @@ exit 0
   await runEngine();
 });
 
-test("lsf is spawned with ignore-case, includes and byte size filters", () => {
+test("lsf is spawned with fast-list, ignore-case, includes and byte size filters", () => {
   expect(existsSync(argvMarker)).toBe(true);
   const argv = readFileSync(argvMarker, "utf8");
+  expect(argv).toContain("--fast-list");
   expect(argv).toContain("--ignore-case");
   expect(argv).toContain("--include *.zip");
   expect(argv).toContain("--include *.tar.gz");

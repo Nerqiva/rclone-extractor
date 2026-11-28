@@ -300,7 +300,8 @@ export async function configForm(note = ""): Promise<string> {
   ${section(
     "Behaviour",
     toggleRow("resume", "Resume interrupted runs", s.resume === "1", "Re-queue archives that were mid-extraction when the app stopped.") +
-    toggleRow("auto_skip_known", "Auto-skip known dumps", (s.auto_skip_known ?? "1") === "1", "Skip torrent/website dumps that were skipped as such before."),
+    toggleRow("auto_skip_known", "Auto-skip known dumps", (s.auto_skip_known ?? "1") === "1", "Skip torrent/website dumps that were skipped as such before.") +
+    toggleRow("reuse_scan", "Reuse stored listing", (s.reuse_scan ?? "0") === "1", "Skip the remote listing when the scan root is unchanged. The queue is rebuilt from the stored listing and previous archive statuses."),
   )}
   ${section(
     "RcloneX",

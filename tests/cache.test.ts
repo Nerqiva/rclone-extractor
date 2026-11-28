@@ -3,12 +3,10 @@ import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, existsSync, rmSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-let db:
-  | typeof import("../src/db")
-  | null = null;
+let db: typeof import("../src/db") | null = null;
 let runEngine: typeof import("../src/engine").runEngine;
-let configFingerprint: typeof import("../src/engine").configFingerprint;
 let setSetting: typeof import("../src/db").setSetting;
+let scanRoot: string;
 let lsfMarker: string;
 
 function marker() {
@@ -19,6 +17,45 @@ function resetMarker() {
   rmSync(lsfMarker, { force: true });
 }
 
+async function status(path: string): Promise<string | undefined> {
+  const row = await db!.store.get1<{ status: string }>(
+    "SELECT status FROM archives WHERE path=?",
+    [path],
+  );
+  return row?.status;
+}
+
+async function updatedAt(path: string): Promise<string | undefined> {
+  const row = await db!.store.get1<{ updated_at: string }>(
+    "SELECT updated_at FROM archives WHERE path=?",
+    [path],
+  );
+  return row?.updated_at;
+}
+
+async function setSnapshot(paths: [string, number][]): Promise<void> {
+  await db!.store.run("DELETE FROM scan_listing");
+  for (const [path, size] of paths) {
+    await db!.store.run(
+      "INSERT INTO scan_listing(path, size, captured_at) VALUES(?, ?, 't')",
+      [path, size],
+    );
+  }
+}
+
+async function snapshotPaths(): Promise<string[]> {
+  const rows = await db!.store.query<{ path: string }>(
+    "SELECT path FROM scan_listing ORDER BY path",
+  );
+  return rows.map((r) => r.path);
+}
+
+async function completeCache(): Promise<void> {
+  await setSetting("scan_cache_key", scanRoot);
+  await setSetting("scan_cache_state", "complete");
+  await setSetting("scan_listing_ready", "1");
+}
+
 beforeAll(async () => {
   const base = mkdtempSync(join(tmpdir(), "rx-cache-"));
   process.env.DATA_DIR = base;
@@ -27,17 +64,20 @@ beforeAll(async () => {
 
   const binDir = join(base, "bin");
   mkdirSync(binDir, { recursive: true });
-  const scanRoot = join(base, "scan");
+  scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
 
-  // lsf --recursive appends to the marker file; plain dirs-only lsf (used by
-  // the temp purge) does not. The marker records whether a fresh scan ran.
+  // The marker records whether a fresh recursive scan ran. A failed scan
+  // still appends to it, so the failure test can see that listing was tried.
   const script = `#!/bin/sh
-# strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsf" ]; then
   case "$*" in
-    *--recursive*) echo called >> "${lsfMarker}"; echo "./rescan.zip;100000"; exit 0 ;;
+    *--recursive*)
+      echo called >> "${lsfMarker}"
+      if [ "\${RCLONE_FAIL_LIST:-0}" = "1" ]; then exit 7; fi
+      echo "./rescan.zip;100000"
+      exit 0 ;;
     *) exit 0 ;;
   esac
 fi
@@ -62,59 +102,104 @@ exit 0
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
+  await setSetting("reuse_scan", "0");
 
-  await db!.store.run(
-    "INSERT INTO archives(path, size, status, created_at, updated_at) VALUES('cached.zip', 100000, 'queued', 't', 't')",
-  );
-  const eng = await import("../src/engine");
-  runEngine = eng.runEngine;
-  configFingerprint = eng.configFingerprint;
-  await setSetting("scan_cache_key", configFingerprint(await db!.allSettings()));
-  await setSetting("scan_cache_state", "complete");
+  runEngine = (await import("../src/engine")).runEngine;
 });
 
-test("a valid cache skips the remote listing entirely", async () => {
+test("reuse is opt-in: the default still scans and refreshes the snapshot", async () => {
+  await setSetting("scan_root", scanRoot);
+  await setSetting("reuse_scan", "0");
+  await setSnapshot([["stale.zip", 100000]]);
+  await completeCache();
   resetMarker();
   await runEngine();
+
+  expect(marker()).toBe(true);
+  expect(await status("rescan.zip")).toBe("done");
+  expect(await snapshotPaths()).toEqual(["rescan.zip"]);
+});
+
+test("an opted-in same-root run skips listing and queues the stored snapshot", async () => {
+  await setSetting("scan_root", scanRoot);
+  await setSetting("reuse_scan", "1");
+  await setSnapshot([["reuse.zip", 100000]]);
+  await completeCache();
+  resetMarker();
+  await runEngine();
+
   expect(marker()).toBe(false);
-  const row = await db!.store.get1<{ status: string }>(
-    "SELECT status FROM archives WHERE path='cached.zip'",
-  );
-  expect(row?.status).toBe("done");
-  // The reuse path does not rewrite cache markers; they remain valid.
-  expect((await db!.getSetting("scan_cache_state", ""))).toBe("complete");
-  // The freshly-listed archive is NOT picked up in reuse mode.
-  expect(
-    await db!.store.get1("SELECT id FROM archives WHERE path='rescan.zip'"),
-  ).toBeNull();
+  expect(await status("reuse.zip")).toBe("done");
+  expect(await snapshotPaths()).toEqual(["reuse.zip"]);
+  expect(await db!.getSetting("scan_cache_state", "")).toBe("complete");
+  expect(await db!.getSetting("scan_cache_key", "")).toBe(scanRoot);
 });
 
-test("an incomplete cache falls back to a fresh scan", async () => {
+test("a changed scan root falls back to a fresh scan", async () => {
+  await setSetting("scan_root", `${scanRoot}-elsewhere`);
+  await setSetting("reuse_scan", "1");
+  await completeCache();
   resetMarker();
-  await setSetting("scan_cache_state", "incomplete");
   await runEngine();
+
   expect(marker()).toBe(true);
-  const row = await db!.store.get1<{ status: string }>(
-    "SELECT status FROM archives WHERE path='rescan.zip'",
-  );
-  expect(row?.status).toBe("done");
-  // A natural listing refreshes the cache marker.
-  expect((await db!.getSetting("scan_cache_state", ""))).toBe("complete");
+  await setSetting("scan_root", scanRoot);
 });
 
-test("a cache fingerprinted for different settings falls back to a fresh scan", async () => {
+test("a complete marker without a stored snapshot scans fresh", async () => {
+  await setSetting("scan_root", scanRoot);
+  await setSetting("reuse_scan", "1");
+  await completeCache();
+  await setSetting("scan_listing_ready", "0");
+  await setSnapshot([]);
   resetMarker();
-  await setSetting("scan_cache_state", "complete");
-  await setSetting("scan_cache_key", "s3:elsewhere|0|0|500|0|trash|1");
   await runEngine();
+
   expect(marker()).toBe(true);
+  expect(await snapshotPaths()).toEqual(["rescan.zip"]);
 });
 
-test("changing a configuration setting forces a fresh scan", async () => {
+test("the queue can be rebuilt after queued rows are cleared", async () => {
+  await setSetting("scan_root", scanRoot);
+  await setSetting("reuse_scan", "1");
+  await setSnapshot([["rebuild.zip", 100000]]);
+  await completeCache();
+  await db!.store.run("DELETE FROM archives WHERE status='queued'");
   resetMarker();
-  await setSetting("scan_cache_state", "complete");
-  await setSetting("scan_cache_key", configFingerprint(await db!.allSettings()));
-  await setSetting("queue_max", "123");
   await runEngine();
+
+  expect(marker()).toBe(false);
+  expect(await status("rebuild.zip")).toBe("done");
+});
+
+test("reuse keeps the completion status of already processed archives", async () => {
+  await setSetting("scan_root", scanRoot);
+  await setSetting("reuse_scan", "1");
+  await setSnapshot([["rebuild.zip", 100000]]);
+  await completeCache();
+  const before = await updatedAt("rebuild.zip");
+  resetMarker();
+  await runEngine();
+
+  expect(marker()).toBe(false);
+  expect(await status("rebuild.zip")).toBe("done");
+  expect(await updatedAt("rebuild.zip")).toBe(before);
+});
+
+test("a failed listing leaves the last complete snapshot usable", async () => {
+  await setSetting("scan_root", scanRoot);
+  await setSetting("reuse_scan", "0");
+  await setSnapshot([["kept.zip", 100000]]);
+  await completeCache();
+  process.env.RCLONE_FAIL_LIST = "1";
+  resetMarker();
+  try {
+    await runEngine();
+  } finally {
+    delete process.env.RCLONE_FAIL_LIST;
+  }
+
   expect(marker()).toBe(true);
+  expect(await snapshotPaths()).toEqual(["kept.zip"]);
+  expect(await db!.getSetting("scan_cache_state", "")).toBe("complete");
 });

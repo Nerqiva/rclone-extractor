@@ -15,6 +15,12 @@ CREATE TABLE IF NOT EXISTS archives(
   last_run_id INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS scan_listing(
+  path TEXT PRIMARY KEY,
+  size INTEGER NOT NULL,
+  captured_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   started_at TEXT NOT NULL,
@@ -76,6 +82,12 @@ CREATE TABLE IF NOT EXISTS archives(
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   last_run_id BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS scan_listing(
+  path TEXT PRIMARY KEY,
+  size BIGINT NOT NULL,
+  captured_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS runs(

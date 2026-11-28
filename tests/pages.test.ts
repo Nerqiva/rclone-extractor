@@ -112,6 +112,8 @@ test("Configuration page renders the sectioned plain-English form", async () => 
   }
   expect(body).toContain("Scan root");
   expect(body).toContain("scan_root"); // stored key stays visible
+  expect(body).toContain('name="reuse_scan"');
+  expect(body).toContain("Reuse stored listing");
   expect(body).toMatch(/name="concurrency"[^>]*step="1"/);
   expect(body).toContain("App version");
   expect(body).toContain(`<code>${VERSION}</code>`);

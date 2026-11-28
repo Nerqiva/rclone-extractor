@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { baseNameOf, dirOfRel } from "./domain";
 import { liveRunIds, STALE_MS } from "./runs";
 import { Logger, insertLogLines } from "./log";
@@ -727,21 +726,6 @@ export async function recoverStale(
   return n;
 }
 
-const INTERNAL_SETTINGS = new Set([
-  "scan_cache_key",
-  "scan_cache_state",
-  "last_run_id",
-  "cancel",
-]);
-
-export function configFingerprint(settings: Record<string, string>): string {
-  const pairs = Object.keys(settings)
-    .filter((key) => !INTERNAL_SETTINGS.has(key))
-    .sort()
-    .map((key) => `${key}=${settings[key]}`);
-  return createHash("sha256").update(pairs.join("\n")).digest("hex");
-}
-
 export async function runEngine(): Promise<void> {
   if (engineState.running) return;
   engineState.running = true;
@@ -1039,12 +1023,18 @@ export async function runEngine(): Promise<void> {
     const autoSkipKnown = (cfg["auto_skip_known"] ?? "1") === "1";
     const trashSubdir = trashSubdirValidated;
     const trashDir = normalizeRel(trashSubdir);
-    const fingerprint = configFingerprint(cfg);
+    const reuseEnabled = (cfg["reuse_scan"] ?? "0") === "1";
     const cacheKey = cfg["scan_cache_key"] ?? "";
     const cacheState = cfg["scan_cache_state"] ?? "incomplete";
-    const reuseScan = cacheState === "complete" && cacheKey === fingerprint;
-    if (!reuseScan && cacheState === "complete") {
-      logger.info("no valid cached scan for these settings; scanning fresh");
+    const listingReady = (cfg["scan_listing_ready"] ?? "0") === "1";
+    const reuseScan =
+      reuseEnabled &&
+      scanRoot !== "" &&
+      listingReady &&
+      cacheState === "complete" &&
+      cacheKey === scanRoot;
+    if (reuseEnabled && !reuseScan && cacheState === "complete") {
+      logger.info("stored listing is for another scan root; scanning fresh");
     }
     const existing = new Map(
       (
@@ -1056,6 +1046,7 @@ export async function runEngine(): Promise<void> {
       ).map((row) => [row.path, row]),
     );
 
+    const scanRows: { path: string; size: number }[] = [];
     let queued = 0;
     let skippedUnsafe = 0;
     let ignoredTooLarge = 0;
@@ -1099,8 +1090,8 @@ export async function runEngine(): Promise<void> {
         ignoredTooSmall++;
         return;
       }
-      if (queued >= queueMax) return false;
-
+      scanRows.push({ path: rel, size });
+      // Keep listing: sort_by/sort_dir are applied before queue_max selects.
       const prev = existing.get(rel);
       if (!prev) {
         await store.run(
@@ -1131,6 +1122,30 @@ export async function runEngine(): Promise<void> {
       }
     }, { minSizeBytes: minArchiveSize, maxSizeBytes: maxArchiveSize });
 
+    if (reuseScan) {
+      const stored = await store.query<{ path: string; size: number }>(
+        "SELECT path, size FROM scan_listing",
+      );
+      for (const row of stored) {
+        // The snapshot was validated when captured; re-check it here because
+        // safety and size settings may have changed since that scan.
+        if (!isSafeRel(row.path)) continue;
+        if (isTrashPath(row.path, trashSubdir)) continue;
+        if (maxArchiveSize > 0 && row.size > maxArchiveSize) continue;
+        if (minArchiveSize > 0 && row.size < minArchiveSize) continue;
+        // Prior completion status wins: done/failed/skipped archives keep
+        // their state, and already-queued rows need no rewrite.
+        if (existing.has(row.path)) continue;
+        await store.run(
+          "INSERT OR IGNORE INTO archives(path, size, status, created_at, updated_at) VALUES(?, ?, 'queued', ?, ?)",
+          [row.path, row.size, createdAt, createdAt],
+        );
+        existing.set(row.path, { path: row.path, status: "queued", error_kind: null });
+        queued++;
+      }
+      logger.info(`reused stored listing: ${queued} new archive(s) queued`);
+    }
+
     if (skippedUnsafe > 0) {
       warn(`listing skipped ${skippedUnsafe} unsafe path(s) from the remote`);
     }
@@ -1148,20 +1163,18 @@ export async function runEngine(): Promise<void> {
       if (engineState.skipListing) {
         engineState.skipListing = false;
         logger.info("listing skipped by user");
-        await setSetting("scan_cache_state", "incomplete");
       } else {
-        logger.info("reused cached scan results; listing skipped");
+        logger.info("reused stored listing; listing skipped");
       }
     } else {
-      // A skip aborts the listing early; it is not a cache-worthy listing.
+      // Skipped, failed and stopped scans keep the last complete snapshot.
+      // It stays available for reuse when the scan root is unchanged.
       const skipConsumed = engineState.skipListing;
       if (skipConsumed) {
         engineState.skipListing = false;
         logger.info("listing skipped by user");
-        await setSetting("scan_cache_state", "incomplete");
       }
       if (!skipConsumed && listed.streamError) {
-        await setSetting("scan_cache_state", "incomplete");
         const cancelRequested =
           engineState.forceStop ||
           engineState.stopRequested ||
@@ -1178,10 +1191,8 @@ export async function runEngine(): Promise<void> {
         }
         logger.info("listing stopped by user");
       } else if (!skipConsumed && listed.stopped) {
-        await setSetting("scan_cache_state", "incomplete");
         logger.info("listing stopped early (queue limit or cancel)");
       } else if (!skipConsumed && listed.code !== 0) {
-        await setSetting("scan_cache_state", "incomplete");
         // A hard stop kills the listing process; a non-zero exit then means
         // the user interrupted the run, not that the remote broke.
         const cancelRequested =
@@ -1197,11 +1208,20 @@ export async function runEngine(): Promise<void> {
           throw new Error(msg);
         }
       } else if (!skipConsumed) {
-        // The listing ran to completion; cache it for "Reuse Previous Scan
-        // Results". The archive table is never rewritten or corrupted by
-        // this, only the marker settings are stored.
-        await setSetting("scan_cache_key", fingerprint);
+        // A completed listing replaces the snapshot. Only the snapshot and
+        // the marker settings are written; queue state is left alone.
+        await store.transaction(async (tx) => {
+          await tx.run("DELETE FROM scan_listing");
+          for (const row of scanRows) {
+            await tx.run(
+              "INSERT INTO scan_listing(path, size, captured_at) VALUES(?, ?, ?)",
+              [row.path, row.size, createdAt],
+            );
+          }
+        });
+        await setSetting("scan_cache_key", scanRoot);
         await setSetting("scan_cache_state", "complete");
+        await setSetting("scan_listing_ready", "1");
       }
       if (listed.stderr.trim()) {
         warn(`listing stderr: ${listed.stderr.trim()}`);

@@ -643,6 +643,9 @@ export class Rclone {
       ";",
     ];
     if (filterArchives) {
+      // ListR is already preferred by lsf -R; --fast-list helps only on
+      // remotes that would otherwise walk directories one call at a time.
+      args.push("--fast-list");
       // Filters are applied client-side by rclone as objects stream in:
       // fewer lines streamed, parsed and checked. The remote still
       // enumerates everything; the in-app checks stay as a backstop.

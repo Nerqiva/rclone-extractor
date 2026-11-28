@@ -42,8 +42,10 @@ const defaults: Record<string, string> = {
   rclonex_archive_password: "",
   rclonex_archive_buffer_size: "16777216",
   auto_skip_known: "1",
+  reuse_scan: "0",
   scan_cache_key: "",
   scan_cache_state: "incomplete",
+  scan_listing_ready: "0",
 };
 
 const INIT_ATTEMPTS = 5;
@@ -83,6 +85,7 @@ async function initDbOnce(): Promise<void> {
   await migrateRclonexArchiveBufferSize();
   await migrateArchivesLastRun();
   await migrateArchivesStatusIndex();
+  await migrateScanListing();
   await migrateRemoteFlags();
 
   const seen = new Set<string>();
@@ -328,6 +331,16 @@ async function migrateArchivesLastRun(): Promise<void> {
  */
 async function migrateArchivesStatusIndex(): Promise<void> {
   await store.run("CREATE INDEX IF NOT EXISTS idx_archives_status ON archives(status)");
+}
+
+/**
+ * Persisted listing snapshot used when the operator opts into scan reuse.
+ * Fresh schemas already include the table; existing databases get it here.
+ */
+async function migrateScanListing(): Promise<void> {
+  await store.run(
+    "CREATE TABLE IF NOT EXISTS scan_listing(path TEXT PRIMARY KEY, size BIGINT NOT NULL, captured_at TEXT NOT NULL)",
+  );
 }
 
 async function migrateRclonexArchiveBufferSize(): Promise<void> {

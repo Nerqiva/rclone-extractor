@@ -17,14 +17,14 @@ let store: typeof import("../src/db").store;
 let setSetting: typeof import("../src/db").setSetting;
 let engineState: typeof import("../src/engine").engineState;
 let runEngine: typeof import("../src/engine").runEngine;
-let configFingerprint: typeof import("../src/engine").configFingerprint;
+let scanRoot: string;
 let app: Hono;
 
 beforeAll(async () => {
   const base = process.env.DATA_DIR!;
   const binDir = join(base, "bin");
   mkdirSync(binDir, { recursive: true });
-  const scanRoot = join(base, "scan");
+  scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
   writeFileSync(
     join(binDir, "rclone"),
@@ -48,7 +48,6 @@ exit 0
   const eng = await import("../src/engine");
   engineState = eng.engineState;
   runEngine = eng.runEngine;
-  configFingerprint = eng.configFingerprint;
 
   app = new Hono();
   app.route("/", (await import("../src/routes/dashboard")).dashboard);
@@ -106,8 +105,10 @@ test("Postgres-style string ids are normalized when the queue is built", async (
     "INSERT INTO archives(path, size, status, created_at, updated_at) VALUES('pgid/seed.zip', 100000, 'queued', ?, ?)",
     [created, created],
   );
+  await setSetting("reuse_scan", "1");
   await setSetting("scan_cache_state", "complete");
-  await setSetting("scan_cache_key", configFingerprint(await db.allSettings()));
+  await setSetting("scan_cache_key", scanRoot);
+  await setSetting("scan_listing_ready", "1");
 
   const originalQuery = store.query.bind(store);
   store.query = (async (sql: string, params?: unknown[]) => {

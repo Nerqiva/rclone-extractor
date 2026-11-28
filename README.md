@@ -92,10 +92,11 @@ scan  →  extract  →  promote  →  trash
 - **Skip controls**. Skip the listing stage, the current archive's
   inspection, or the current archive entirely. Skips are temporary, this run
   only, and never persist; a skipped archive stays queued for the next run.
-- **Automatic scan reuse**. The cached archive list from the last completed
-  scan is reused when the configuration is unchanged, instead of rescanning
-  the remote. Any configuration change or incomplete cache falls back to a
-  fresh scan.
+- **Reusable stored listing**. Every completed scan stores its archive list
+  in the database. The optional `reuse_scan` setting skips the remote listing
+  and rebuilds the queue from that stored list when the scan root is
+  unchanged. It is off by default; a changed root or a missing snapshot falls
+  back to a fresh scan.
 - **Mobile-friendly logs**. The log and error views are selectable text with
   Copy all / Copy selection / Select all / Download controls.
 - **Task-first interface**. Self-hosted Inter for navigation and controls,
@@ -257,7 +258,7 @@ APP_TZ=                                # timezone for UI times (defaults to the 
 
 > The remaining settings (`scan_root`, the per-command `*_extra_flags` fields,
 > `queue_max`, `concurrency`, `max_archive_size`, `min_archive_size`, `sort_by`,
-> `sort_dir`, `trash_subdir`, `resume`) are configured on the
+> `sort_dir`, `trash_subdir`, `resume`, `reuse_scan`) are configured on the
 > **Configuration** page and stored in the database. See the tables below.
 
 ---
@@ -273,7 +274,7 @@ is not affected. Specifically:
 
 - Everything the run uses is read once at its start and kept for its whole
   lifetime (`scan_root`, limits, sort order, `concurrency`, `trash_subdir`, `tmp_dir`,
-  `resume`, `auto_skip_known`, all RcloneX settings, and every
+  `resume`, `reuse_scan`, `auto_skip_known`, all RcloneX settings, and every
   `*_extra_flags` field).
 - At its start the run also takes a **private snapshot of `rclone_conf`**
   (a mode-`0600` copy kept for the duration of the run and deleted when it
@@ -359,9 +360,10 @@ active processes and re-queues every in-flight archive.
 | `min_archive_size` | Ignore archives smaller than this: they are never queued and are re-evaluated on every run. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
 | `max_archive_size` | Ignore archives larger than this: they are never queued and are re-evaluated on every run, so raising the limit takes effect immediately. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
 | `auto_skip_known` | Keep reappearing archives classified as a torrent or website dump skipped automatically (default on; they are never re-queued/re-inspected). Uncheck to re-inspect such reappearing archives on later runs. |
+| `reuse_scan` | Skip the remote listing and rebuild the queue from the stored listing (default off). Only applies when the scan root matches the one captured by the last completed scan. Changing the root, or having no stored listing, forces a fresh scan. |
 | `rclonex_archive_password_enabled` + `rclonex_archive_password` | RcloneX flag `--archive-password` (default off): password for encrypted RAR/7Z archives (multivolume sets included). The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
 | `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. Native 7z and RAR memory comes from the archive dictionary. `0` keeps rclonex's own default. The Configuration page asks for MB/GB. |
-| `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. |
+| `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. Sorting covers the whole scan before `queue_max` selects the run, so a size sort can pick archives listed late. |
 | `trash_subdir` | Folder the processed archive is moved into (default `.Trash`). |
 | `tmp_dir` | Where rclone extracts archives temporarily (default `.Rclone-Extractor-tmp`). A relative path resolves inside `scan_root`; use `remote:path/to/dir` or `/abs/local/path` to extract elsewhere. Extraction output that may be resumed lives under `<tmp_dir>/resume/<queue-id>/<stem>`. |
 | `resume` | **Continue previous task.** Re-queue interrupted archives on boot/start; when off, they are marked `failed`/`killed`. |
@@ -457,7 +459,7 @@ and shows a warning on the Configuration page.
 For each archive at `<ROOT>/<REL>`:
 
 ```
-list:    rclone lsf <ROOT> --recursive --files-only --format ps --separator ";" --ignore-case --include "<each supported archive extension glob>" [--min-size <bytes>B] [--max-size <bytes>B]
+list:    rclone lsf <ROOT> --recursive --files-only --format ps --separator ";" --fast-list --ignore-case --include "<each supported archive extension glob>" [--min-size <bytes>B] [--max-size <bytes>B]
 inspect: rclone archive list <ROOT>/<REL> --files-only (skipped for RcloneX formats by default, always for ISO)
 extract: rclonex archive extract <ROOT>/<REL> <TMPDIR>/resume/<archiveid>/<stem> --stats 1s --stats-one-line --log-level INFO
          (with the configured --archive-* flags and --archive-skip-existing)
@@ -489,10 +491,12 @@ unreadable archives are never resurrected by a retry. The per-archive **Skip
 archive** button on the job card works at every stage up to the move to
 trash; it is hidden once that stage begins.
 
-The listing is spawned with `--ignore-case` and one `--include` glob per
-supported archive extension (RAR/7z/ISO and split `name.7z.NNN` volumes only
-when RcloneX is enabled), plus `--min-size`/`--max-size` (bytes, inclusive
-bounds) mirroring `min_archive_size`/`max_archive_size`. rclone applies the
+The listing is spawned with `--fast-list` (fewer transactions on remotes that
+need it; a no-op where `lsf -R` already uses ListR), `--ignore-case` and one
+`--include` glob per supported archive extension (RAR/7z/ISO and split
+`name.7z.NNN` volumes only when RcloneX is enabled), plus
+`--min-size`/`--max-size` (bytes, inclusive bounds) mirroring
+`min_archive_size`/`max_archive_size`. rclone applies the
 filters as objects stream in, so far fewer non-archive lines are streamed,
 parsed and checked; the remote still enumerates everything. The app
 re-checks names and sizes itself as a backstop, so behavior is unchanged on
@@ -728,12 +732,13 @@ output at all likewise get a single `exit N (no output)` diagnostic line.
   archives, later runs, or the queue order. A skip asked while nothing
   matching is in flight is refused with a toast instead of being silently
   dropped. Skipping an archive never moves it to the trash folder.
-- **Cached scan results are reused automatically.** When the last scan
-  completed and the configuration has not changed since, the run rebuilds the
-  queue from the archives already stored in the database instead of
-  rescanning the remote. Any configuration change, incomplete cache, or
-  missing cache falls back to a fresh scan. The cached data itself is never
-  modified or deleted.
+- **Stored scan results can be reused.** Every completed scan replaces the
+  stored listing in the database. When `reuse_scan` is enabled and that
+  listing came from the same `scan_root`, the run skips the remote listing and
+  rebuilds the queue from it. Archives already `done`, `failed`, `skipped` or
+  `deleted` keep their status. A changed root, a missing snapshot, or a
+  disabled option falls back to a fresh scan. Failed, stopped and
+  user-skipped listings leave the last complete snapshot untouched.
 - All action buttons share the same feedback: a spinner and disabled state
   while the request is in flight, then a toast (via the `HX-Trigger` response
   header) reporting the outcome.

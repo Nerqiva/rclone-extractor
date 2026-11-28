@@ -411,6 +411,10 @@ actions.post("/config", async (c) => {
     form.get("auto_skip_known") !== null ? "1" : "0",
   );
   await setSetting(
+    "reuse_scan",
+    form.get("reuse_scan") !== null ? "1" : "0",
+  );
+  await setSetting(
     "rclonex_archive_password_enabled",
     form.get("rclonex_archive_password_enabled") !== null ? "1" : "0",
   );
@@ -587,9 +591,11 @@ async function wipeEverything(): Promise<string> {
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM runs");
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM scan_listing");
   await resetSequences(["archives", "runs", "log_lines"]);
   await setSetting("last_run_id", "0");
   await setSetting("scan_cache_state", "incomplete");
+  await setSetting("scan_listing_ready", "0");
   try {
     return tempPurgeNote(await purgeAppTempDirs());
   } catch (e) {

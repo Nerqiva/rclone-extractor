@@ -62,8 +62,22 @@ to `main`.
   `#N` with a small **Skip** / **Add** button. **Skip** keeps the archive in
   the database queue but makes workers pass it over for the rest of the run;
   **Add** puts it back. The flag lives only in memory for the current run.
+- **Stored listing reuse (`reuse_scan`).** Every completed scan now saves its
+  archive list in the database. Configuration → Behaviour has a new **Reuse
+  stored listing** toggle, off by default. When enabled and the scan root is
+  unchanged, the run skips the remote listing and rebuilds the queue from the
+  stored list and previous archive statuses. Changed roots, missing snapshots
+  and disabled reuse fall back to a fresh scan.
 
 ### Changed
+- **Scan listing asks for `--fast-list`.** This can cut listing transactions on
+  remotes that do not already use ListR for `lsf -R`; it is a no-op elsewhere.
+  The post-extraction and dirs-only listings are unchanged.
+- **Reuse validity now tracks only `scan_root`.** Reuse no longer depends on a
+  fingerprint of every setting, so sort, limits and queue size can change
+  without forcing a new remote scan. Failed, stopped and user-skipped listings
+  leave the last complete snapshot intact, and an upgraded database with no
+  stored snapshot falls back to a fresh scan.
 - **RcloneX buffer help text now matches the extraction engine.** The setting is described as a ranged read cache for remote archives. Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. Native 7z and RAR memory comes from the archive dictionary. No behavior changed.
 - **Duplicate CSS overrides were consolidated.** Focus rings use the later 3px offset, stage badges share one purple token at 0.16 alpha, and the confirm modal keeps its 200 z-index. The old early rules and trailing overrides are gone.
 - **One poll registry drives queue, downloads, log and errors.** Opening a live view runs its first poll once instead of also allowing an immediate duplicate tick from the timer.
@@ -72,12 +86,11 @@ to `main`.
   one worker it skipped only the first active archive. Use the per-archive
   **Skip archive** button on a job card instead, which skips exactly that
   archive. Skip listing and Skip inspection stay in the controls row.
-- **Help markers are tiny SVG superscripts.** The `?` beside labels and headings
-  is a minimal SVG question mark raised like a superscript instead of a circled
-  badge. Tooltip bubbles use the same Inter face and regular weight on every
-  page, including the Errors page, so bold headings no longer make their tips
-  look different. The icon uses a fainter resting color so tip-heavy pages stay
-  calm; hover and focus still highlight it in the accent color.
+- **Help markers are tiny filled-circle SVG badges.** The icon beside labels and
+  headings is a small light circle with a dark `!`, raised like a superscript
+  and 20% smaller than the earlier question mark. Tooltip bubbles use the same
+  Inter face and regular weight on every page, including the Errors page, so
+  bold headings no longer make their tips look different.
 - **Times use the host timezone by default.** `APP_TZ` now defaults to the
   host's timezone and still accepts an IANA override. An invalid value warns at
   boot and falls back to the host. Database values and backups stay in UTC.
@@ -165,6 +178,11 @@ to `main`.
   `tests/tmppurge.test.ts` cover the new behavior.
 
 ### Fixed
+- **`sort_by` and `sort_dir` now decide the whole run.** The scan used to stop
+  as soon as `queue_max` new archives were seen, so a size-descending sort only
+  ordered those first files and larger archives listed later were never queued.
+  The scan now lists every archive and the sorted queue select applies
+  `queue_max`. `tests/sortqueue.test.ts` covers it.
 - **Failed archive cards download the archive file like skipped cards.** The
   Download button on the Errors page fetched the error log instead of the
   archive, so it did not match the Skipped archives cards. It now streams the

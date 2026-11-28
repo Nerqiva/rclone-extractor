@@ -65,11 +65,13 @@ test("one shared poll timer drives queue, downloads, log and errors", () => {
   expect(copy).not.toContain("window.clearInterval");
 });
 
-test("the help indicator is a tiny SVG question mark and the nav uses a slim active marker", async () => {
+test("the help indicator is a tiny filled-circle SVG badge and the nav uses a slim active marker", async () => {
   const { info } = await import("../src/ui");
   expect(info("tip", "thing")).toContain('class="info-i"');
   expect(info("tip", "thing")).toContain("<svg");
-  expect(info("tip", "thing")).toContain('stroke="currentColor"');
+  expect(info("tip", "thing")).toContain('fill="var(--text)"');
+  expect(info("tip", "thing")).toContain('stroke="var(--bg)"');
+  expect(info("tip", "thing")).toContain('fill="var(--bg)"');
   expect(info("tip", "thing")).not.toContain(">?</button>");
   const css = readFileSync(join(import.meta.dir, "..", "public", "styles.css"), "utf8");
   const marker = cssRule(css, ".info-i");
@@ -78,8 +80,8 @@ test("the help indicator is a tiny SVG question mark and the nav uses a slim act
   expect(marker).not.toContain("border-radius");
   expect(marker).not.toContain("width:");
   const glyph = cssRule(css, ".info-i svg");
-  expect(glyph).toContain("width: 9px");
-  expect(glyph).toContain("height: 9px");
+  expect(glyph).toContain("width: 7.2px");
+  expect(glyph).toContain("height: 7.2px");
   const hover = css.slice(css.indexOf(".info-i:hover,"), css.indexOf("@media (hover: none)"));
   expect(hover).toContain("color: var(--accent)");
   const bubble = cssRule(css, ".info-tip-bubble");
