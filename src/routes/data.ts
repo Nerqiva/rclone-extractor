@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { store, allSettings, SECRET_KEYS } from "../db";
-import { EXTRA_FLAG_FIELDS } from "../extraflags";
+import { store, allSettings, SECRET_KEYS, IMPORTABLE_SETTING_KEYS } from "../db";
+import { EXTRA_FLAG_FIELDS, validateStoredExtraFlags } from "../extraflags";
 import { encryptionEnabled, encrypt } from "../crypto";
 import { engineState } from "../engine";
 import { LOG_EXPORT_LIMIT } from "../log";
@@ -223,6 +223,56 @@ function validateLogLines(raw: unknown): ValidatedLogLine[] | string {
   return out;
 }
 
+type ImportSetting = { key: string; value: string };
+
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+
+/**
+ * Narrow untrusted backup settings to keys the app owns and plain string
+ * values. Returns an error message instead of a list on rejection so the
+ * handler answers 400 before any database write.
+ */
+async function prepareImportSettings(
+  raw: Record<string, unknown> | undefined,
+): Promise<ImportSetting[] | string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const out: ImportSetting[] = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === "password") continue; // legacy; login uses APP_PASSWORD only
+    if (!IMPORTABLE_SETTING_KEYS.has(key)) continue;
+    if (typeof value !== "string") return `invalid setting ${key}: expected a string`;
+    if (CONTROL_CHARS.test(value)) {
+      return `invalid setting ${key}: control characters are not allowed`;
+    }
+    out.push({ key, value });
+  }
+
+  // Extra-flag fields are a command boundary: check them the same way the
+  // config form does. Include the legacy value where it would be mapped.
+  const flagValues: Record<string, string> = {};
+  for (const { key, value } of out) {
+    if (EXTRA_FLAG_FIELDS.some((f) => f.key === key)) flagValues[key] = value;
+  }
+  const legacy = out.find((s) => s.key === "remote_flags")?.value;
+  if (legacy) {
+    for (const field of EXTRA_FLAG_FIELDS.filter((f) => f.fromLegacyRemoteFlags)) {
+      if (flagValues[field.key]) continue;
+      const existing = await store.get1<{ value: string }>(
+        "SELECT value FROM settings WHERE key = ?",
+        [field.key],
+      );
+      if (!existing?.value) flagValues[field.key] = legacy;
+    }
+  }
+  // A backup may predate the installed binary; unknown flags are reported but
+  // must not make a restore impossible.
+  const problems = await validateStoredExtraFlags(flagValues);
+  if (problems.length) {
+    console.warn(`backup import: ${problems.join("; ")}`);
+  }
+  return out;
+}
+
 data.post("/import", async (c) => {
   // The Configuration page disables Import while a task is running; enforce
   // the same server-side since import replaces data wholesale.
@@ -263,21 +313,29 @@ data.post("/import", async (c) => {
   // Backups from before the `logs` table was dropped may carry a `logs`
   // array; it is accepted and ignored (nothing ever read it).
 
-  const settings = backup.settings as Record<string, unknown> | undefined;
+  const rawSettings = backup.settings;
+  const hasSettings =
+    rawSettings !== null &&
+    typeof rawSettings === "object" &&
+    !Array.isArray(rawSettings);
+  const importSettings = await prepareImportSettings(
+    hasSettings ? (rawSettings as Record<string, unknown>) : undefined,
+  );
+  if (typeof importSettings === "string") {
+    return c.json({ ok: false, message: importSettings }, 400);
+  }
 
   const counts: string[] = [];
   try {
     await store.transaction(async (tx) => {
-      if (settings && typeof settings === "object") {
-        for (const [k, v] of Object.entries(settings)) {
-          if (k === "password") continue; // legacy setting; login uses APP_PASSWORD only
-          if (typeof v !== "string") continue;
+      if (importSettings.length > 0) {
+        const byKey = new Map(importSettings.map((s) => [s.key, s.value]));
+        for (const { key: k, value: v } of importSettings) {
           if (k === "remote_flags") {
-            // Import bypasses DB init: map the legacy value into the three
-            // commands that used it, without overwriting an explicit value.
+            // Import bypasses DB init: map the legacy value into the commands
+            // that used it, without overwriting an explicit value.
             for (const field of EXTRA_FLAG_FIELDS.filter((f) => f.fromLegacyRemoteFlags)) {
-              const incoming = settings[field.key];
-              if (typeof incoming === "string" && incoming) continue;
+              if (byKey.get(field.key)) continue;
               const existing = await tx.get1<{ value: string }>(
                 "SELECT value FROM settings WHERE key = ?",
                 [field.key],
@@ -296,8 +354,8 @@ data.post("/import", async (c) => {
           const stored = SECRET_KEYS.has(k) ? encrypt(v) : v;
           await tx.run("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", [k, stored]);
         }
-        counts.push("settings");
       }
+      if (hasSettings) counts.push("settings");
 
       // Archives: drop rows replaced or shadowed by the backup (same id or
       // same path with a different id), then insert cleanly.

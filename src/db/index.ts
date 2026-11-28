@@ -48,6 +48,14 @@ const defaults: Record<string, string> = {
   scan_listing_ready: "0",
 };
 
+/** Settings a backup import may write; any other key in a backup is ignored. */
+export const IMPORTABLE_SETTING_KEYS = new Set<string>([
+  ...Object.keys(defaults),
+  ...EXTRA_FLAG_FIELDS.map((f) => f.key),
+  "tmp_dir", // written by the config form but not part of defaults
+  "remote_flags", // legacy key, mapped into extra-flag fields on import
+]);
+
 const INIT_ATTEMPTS = 5;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
