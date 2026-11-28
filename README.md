@@ -319,7 +319,9 @@ failed or skipped archives so old results do not crowd the page. Every card
 shows its **Queue ID**. The archive's database id, also used on the Logs and
 Errors pages and for downloads. The side rail follows the run state, showing
 Idle, Running or Finished. When a run finishes, the app sends a browser
-notification if notifications are allowed.
+notification if notifications are allowed. **Start** shows **Starting…** at
+once; polling swaps in the Stop button and running controls when the engine is
+ready.
 
 The queue is hidden by default. **Show Queue (N)** next to Start/Stop opens it
 and lists up to 20 archives per page with Prev/Next controls. Each row shows
@@ -328,7 +330,9 @@ archive queued in the database but makes workers pass it over for the rest of
 this run, and **Add** puts it back. The choice is in memory only and is cleared
 when the run ends. The **Skip archive** button on an in-flight card targets only
 that archive. **Stop** lets in-flight archives finish; **Force stop** kills all
-active processes and re-queues every in-flight archive.
+active processes and re-queues every in-flight archive. After a skip is accepted,
+the controls show **Skipping listing…** or the job card shows **Skipping…**, so
+a later poll does not bring the button back.
 
 ### Environment variables
 
@@ -378,7 +382,8 @@ active processes and re-queues every in-flight archive.
 | `rclone_conf` | Base64-encoded rclone config (encrypted at rest). Falls back to the `RCLONE_CONF` environment variable when empty. When set, it is written to `/app/data/rclone.conf` before rclone runs. If that path is not writable for any reason, it is written to `/tmp/app/data/rclone.conf` instead (warning in the server log and a toast). Otherwise the file at `/app/data/rclone.conf` (e.g. a mounted rclone.conf) is used as-is. |
 
 Most settings are shown as compact rows on the Configuration page, each with a
-single terse line of help. Click **Edit** to unfold a field, then **Save**.
+single terse line of help. Click **Edit** to unfold a field, then **Save** or
+**Cancel**. Cancel folds the row back and restores the value shown before editing.
 The extra-flags rows stay permanently visible. The **Runtime** card on that page
 shows the app version and a timer counting up from process boot, alongside the
 rclone checks.

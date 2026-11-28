@@ -176,8 +176,26 @@ to `main`.
   sweep drops resume dirs older than 24 hours or tied to archives that are no
   longer eligible for retry. `tests/retry.test.ts`, `tests/rclonex.test.ts` and
   `tests/tmppurge.test.ts` cover the new behavior.
+- **Button behavior tests.** `tests/buttons-run.test.ts`,
+  `tests/buttons-archive.test.ts` and `tests/buttons-config.test.ts` check
+  rendered controls, POST effects and toast text one button at a time.
+  Implementation-only asset and CSS assertions were removed from
+  `tests/asset.test.ts`.
 
 ### Fixed
+- **Skip controls stay skipped in the UI.** Skip listing and Skip inspection
+  now render a skipping note, and Skip archive marks its job card **Skipping…**
+  in the progress panel. Skip inspection posts the inspected archive's id, so
+  it works when another job is active. A poll can no longer restore the button
+  after a skip.
+  `tests/skip-behavior.test.ts` and `tests/buttons-archive.test.ts` cover it.
+- **Start answers with a starting state.** The old response showed the idle
+  Start form while the engine prepared, so Stop and polling did not appear.
+  Clicking Start now shows **Starting…** until the guarded engine region is
+  ready. `tests/skip-behavior.test.ts` covers it.
+- **Config Cancel discards edits.** Cancel used to collapse the editor and keep
+  the typed value. It now restores the values shown before Edit.
+  `tests/buttons-config.test.ts` covers it.
 - **An archive already moved to trash is finalized, not re-queued.** A skip or
   hard stop landing after the trash move but before the done-update used to put
   the archive back in the queue and fail on the next run because the source was
