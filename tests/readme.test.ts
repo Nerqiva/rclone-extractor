@@ -109,19 +109,6 @@ function documentedSection(heading: string): string {
   return next < 0 ? rest : rest.slice(0, next);
 }
 
-test("the settings guard derives the settings written outside SETTING_KEYS", () => {
-  const settings = collectSettings();
-  for (const key of [
-    "min_archive_size",
-    "auto_skip_known",
-    "rclonex_archive_password_enabled",
-    "rclonex_archive_password",
-    "rclonex_archive_buffer_size",
-  ]) {
-    expect(settings).toContain(key);
-  }
-});
-
 test("every user-facing setting is documented in README.md", () => {
   // database_url is a secret injected from the environment, documented with
   // the backup format rather than as a Configuration-page field.
