@@ -43,8 +43,8 @@ to `main`.
   each wait doubles the previous one. `tests/retry.test.ts` covers the attempt
   count, the doubling waits, resume data kept across retries and purged on a final failure, and
   skip/hard-stop aborts.
-- **App version and boot time on the Configuration page.** The Runtime card
-  shows the running build's `VERSION` and the process start time in `APP_TZ`.
+- **App version and uptime on the Configuration page.** The Runtime card shows
+  the running build's `VERSION` and a timer counting up from process start.
 - **Retry and cooldown on active cards.** A retried archive shows `retry N/3`
   and a `cooldown Ns` pill while it waits. Retries exist only to get past API
   limits and network glitches, never to work around rclonex.

@@ -3,6 +3,7 @@ import { store, getSetting } from "../db";
 import { layout, esc, fmtDisplayTime, info, asset, APP_VERSION } from "../ui";
 import { emptyState } from "../cardui";
 import { BOOT_AT } from "../config";
+import { formatDuration } from "../format";
 import { csrfFor } from "./auth";
 import { configForm, controlsFragment } from "../views";
 import { resolveOutcome } from "../runs";
@@ -56,13 +57,13 @@ pages.get("/config", async (c) => {
     ? `<dt>rclonex</dt><dd><code>${esc(rclonexRuntime.detail)}</code><br><span class="muted">${esc(rclonexRuntime.bin)}</span></dd>`
     : `<dt>rclonex</dt><dd><span class="note err">not runnable</span><br><code>${esc(rclonexRuntime.detail)}</code></dd>`;
   const versionRow = `<dt>App version</dt><dd><code>${esc(APP_VERSION)}</code></dd>`;
-  const bootRow = `<dt>Booted at</dt><dd><code>${esc(fmtDisplayTime(BOOT_AT.toISOString(), true))}</code></dd>`;
+  const uptimeRow = `<dt>Uptime</dt><dd><code data-uptime-since="${esc(String(BOOT_AT.getTime()))}">${esc(formatDuration(Date.now() - BOOT_AT.getTime(), "0m 00s"))}</code></dd>`;
   const running = engineState.running;
   const dis = running ? " disabled" : "";
   const backupCls = running ? "card is-disabled" : "card";
   const extra = `<div class="card">
     <h2 class="section-title" style="margin-top:0">Runtime</h2>
-    <dl class="detail-grid">${versionRow}${bootRow}${runtimeRow}${rclonexRow}</dl>
+    <dl class="detail-grid">${versionRow}${uptimeRow}${runtimeRow}${rclonexRow}</dl>
     ${
       runtime.ok
         ? ""

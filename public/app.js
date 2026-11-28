@@ -166,6 +166,22 @@
     return poll;
   }
 
+  var uptimeEl = document.querySelector("[data-uptime-since]");
+  if (uptimeEl) {
+    var bootMs = Number(uptimeEl.getAttribute("data-uptime-since"));
+    if (Number.isFinite(bootMs)) {
+      registerPoll("uptime", function () {
+        var total = Math.max(0, Math.floor((Date.now() - bootMs) / 1000));
+        var h = Math.floor(total / 3600);
+        var m = Math.floor((total % 3600) / 60);
+        var s = total % 60;
+        var mm = String(m).padStart(2, "0");
+        var ss = String(s).padStart(2, "0");
+        uptimeEl.textContent = h > 0 ? h + "h " + mm + "m " + ss + "s" : m + "m " + ss + "s";
+      }, 1000, null, true);
+    }
+  }
+
   function actionButtons(elt) {
     if (!elt || !elt.querySelectorAll) return [];
     var trigger = elt.getAttribute && elt.getAttribute("hx-trigger");

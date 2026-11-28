@@ -119,7 +119,9 @@ test("Configuration page renders the sectioned plain-English form", async () => 
   expect(body).toMatch(/name="concurrency"[^>]*step="1"/);
   expect(body).toContain("App version");
   expect(body).toContain(`<code>${VERSION}</code>`);
-  expect(body).toContain("Booted at");
+  expect(body).toContain("Uptime");
+  expect(body).toMatch(/data-uptime-since="\d+"/);
+  expect(body).not.toContain("Booted at");
 });
 
 test("Configuration page stays editable while a task runs", async () => {

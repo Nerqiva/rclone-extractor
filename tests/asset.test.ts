@@ -56,12 +56,14 @@ test("copy.js uses the shared fetch and error helpers from app.js", () => {
   expect(copy).not.toContain('throw new Error("HTTP " + response.status)');
 });
 
-test("one shared poll timer drives queue, downloads, log and errors", () => {
+test("one shared poll timer drives queue, downloads, log, errors and uptime", () => {
   const app = readFileSync(join(import.meta.dir, "..", "public", "app.js"), "utf8");
   const copy = readFileSync(join(import.meta.dir, "..", "public", "copy.js"), "utf8");
   expect(app).toContain("window.appPoll = createPoll");
   expect(app).toContain("start: function ()");
   expect(app).toContain("stop: function ()");
+  expect(app).toContain('registerPoll("uptime"');
+  expect(app).toContain('querySelector("[data-uptime-since]")');
   expect((app.match(/window\.setInterval\(/g) || []).length).toBe(1);
   expect(copy).toContain('window.appPoll("log"');
   expect(copy).toContain('window.appPoll("errors"');

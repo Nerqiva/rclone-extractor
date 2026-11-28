@@ -380,8 +380,8 @@ active processes and re-queues every in-flight archive.
 Most settings are shown as compact rows on the Configuration page, each with a
 single terse line of help. Click **Edit** to unfold a field, then **Save**.
 The extra-flags rows stay permanently visible. The **Runtime** card on that page
-shows the app version and the time the process booted, alongside the rclone
-checks.
+shows the app version and a timer counting up from process boot, alongside the
+rclone checks.
 
 ### Switching between SQLite and Postgres
 
