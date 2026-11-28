@@ -178,6 +178,39 @@ to `main`.
   `tests/tmppurge.test.ts` cover the new behavior.
 
 ### Fixed
+- **An archive already moved to trash is finalized, not re-queued.** A skip or
+  hard stop landing after the trash move but before the done-update used to put
+  the archive back in the queue and fail on the next run because the source was
+  gone. Both paths now confirm the trash copy and mark the archive done.
+  `tests/trash-settle.test.ts` covers it.
+- **Shutdown closes this process's own run.** The old shutdown recovery skipped
+  the still-heartbeating run, leaving its archives to be picked up later as
+  killed. Shutdown now ages its own heartbeat and finalizes the run.
+  `tests/finalize-run.test.ts` covers it.
+- **A skipped archive no longer blocks the rest of its group.** The queue claim
+  step treated a skipped predecessor as unfinished, so later archives in the
+  same group were never processed. `tests/claimskip.test.ts` covers it.
+- **SQLite transactions no longer couple unrelated writes to their outcome.**
+  Transactions use their own connection while ordinary writes wait in an async
+  queue. A rollback now drops only the transaction's own changes, and no write
+  blocks the event loop on a busy timeout. `tests/sqlite-tx.test.ts` covers it.
+- **Backup import validates settings before writing.** Unknown keys are ignored,
+  non-string values and control characters are rejected with a 400, and extra
+  flags are checked like the config form before any database write.
+  `tests/import-settings.test.ts` covers it.
+- **Stop controls and status text agree.** The in-flight note now says **Hard
+  stop**, matching the modal, and the modal explains what Soft stop and Hard
+  stop each do. Skip and Delete buttons have human-readable accessible names,
+  configuration fields use their visible labels instead of raw setting keys,
+  the stop-modal focus ring stays visible, truncated logs show an explicit
+  "older lines omitted" row, and "Copy all errors" includes the failure stage.
+  `tests/controls.test.ts` covers the modal text.
+- **Setup and CI documentation matches the code.** The README now says to
+  install rclone/rclonex and use `bun test --isolate`, and lists `PG_POOL_MAX`,
+  `COOKIE_SECURE` and `TRUST_PROXY`. `.env.example` leaves the binary paths
+  empty so the Docker image refreshes them, the image uses `TZ=UTC`, CI pins
+  TypeScript via `bun run typecheck`, and tag pushes build the tagged version
+  instead of recomputing a CalVer alpha.
 - **`sort_by` and `sort_dir` now decide the whole run.** The scan used to stop
   as soon as `queue_max` new archives were seen, so a size-descending sort only
   ordered those first files and larger archives listed later were never queued.

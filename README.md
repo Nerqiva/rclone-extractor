@@ -198,10 +198,13 @@ the first deploy.
 
 ### From source
 
+Install `rclone` and `rclonex` on your `PATH` first, or set `RCLONE_BIN` and
+`RCLONEX_BIN` to your own binaries. See <https://rclone.org/install/> for rclone.
+
 ```bash
 bun install
 bun run src/server.ts          # http://localhost:8080
-bun test                       # run the test suite
+bun test --isolate             # run the test suite in isolation
 ```
 
 ### Deploying on Render (or any host with a read-only disk)
@@ -243,6 +246,7 @@ SECRET_KEY=change-me-too               # passphrase for encrypting stored secret
 
 # --- database (leave DATABASE_URL empty to use local SQLite) ---
 DATABASE_URL=                          # e.g. postgres://user:pass@host:5432/db?sslmode=require
+PG_POOL_MAX=4                          # max connections this app opens (default 4)
 DATA_DIR=/app/data                     # SQLite file (only needed for SQLite); rclone.conf working copy lives here too (falls back to /tmp/app/data if not writable)
 
 # --- rclone ---
@@ -254,6 +258,8 @@ RCLONEX_BIN=rclonex                    # full path to the rclonex binary (Docker
 BIND=0.0.0.0                           # bind address
 PORT=8080                              # listen port
 APP_TZ=                                # timezone for UI times (defaults to the host timezone; DB and backups stay UTC)
+COOKIE_SECURE=1                        # 1 = session cookie HTTPS-only (default); set 0 for plain-HTTP LAN/testing
+TRUST_PROXY=0                          # 1 = trust X-Forwarded-For/X-Real-IP for login throttling; set only behind a proxy
 ```
 
 > The remaining settings (`scan_root`, the per-command `*_extra_flags` fields,
