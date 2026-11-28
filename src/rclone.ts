@@ -232,6 +232,15 @@ const activeProcs = new Set<Bun.Subprocess>();
 const downloadProcs = new Set<Bun.Subprocess>();
 const procsByOwner = new Map<number, Set<Bun.Subprocess>>();
 
+function killProc(proc: Bun.Subprocess, signal?: "SIGKILL"): void {
+  try {
+    if (signal) proc.kill(signal);
+    else proc.kill();
+  } catch {
+    // already exited
+  }
+}
+
 /**
  * SIGKILL rclone processes in flight. With an owner, only that archive job's
  * processes; without one, every process (hard stop and shutdown).
@@ -239,13 +248,7 @@ const procsByOwner = new Map<number, Set<Bun.Subprocess>>();
 export function killActiveProcs(owner?: number): void {
   const procs = owner === undefined ? activeProcs : procsByOwner.get(owner);
   if (!procs) return;
-  for (const proc of procs) {
-    try {
-      proc.kill("SIGKILL");
-    } catch {
-      // already exited
-    }
-  }
+  for (const proc of procs) killProc(proc, "SIGKILL");
 }
 
 export function redactArgs(args: string[]): string[] {
@@ -720,10 +723,10 @@ export class Rclone {
       // as a real listing failure instead of silently reporting success.
       streamError = String(e);
       console.warn("listing stream failed:", streamError);
-      proc.kill();
+      killProc(proc);
     }
 
-    if (stopped) proc.kill();
+    if (stopped) killProc(proc);
     const stderr = await stderrPromise;
     const code = await proc.exited;
     if (ref) {
@@ -802,7 +805,7 @@ export class Rclone {
     } catch (e) {
       streamError = String(e);
       console.warn("archive list stream failed:", streamError);
-      proc.kill();
+      killProc(proc);
     }
 
     const stderr = await stderrPromise;

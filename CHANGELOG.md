@@ -234,6 +234,11 @@ to `main`.
   to rclonex as `RCLONE_ARCHIVE_PASSWORD` and never appears in argv, the
   redacted command line or the raw command log. `tests/rclonex.test.ts`
   covers it.
+- **Skipping a listing no longer fails the run when the child has already exited.**
+  The listing loop called `proc.kill()` without handling a failure, so an EACCES
+  from an exited child escaped as `engine_error`. Failed kills are now ignored
+  at the listing stop and archive-list stream-error paths.
+  `tests/rclone-kill.test.ts` covers it.
 - **Shallow CI checkouts no longer overwrite a released image tag.** The build
   job now fetches all history and tags before counting today's tags. A v*
   push still builds the image with the tag's own version. `tests/ci.test.ts`
