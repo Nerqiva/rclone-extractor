@@ -1018,9 +1018,8 @@ export async function runEngine(): Promise<void> {
     const rclonexPasswordEnabled =
       (cfg["rclonex_archive_password_enabled"] ?? "0") === "1";
     const rclonexPassword = cfg["rclonex_archive_password"] ?? "";
-    // Sliding-window buffer for random-access formats read by rclonex
-    // (7Z, ISO), stored as bytes; 0 disables the override (rclonex keeps
-    // its own default).
+    // Ranged read cache for remote archives, stored as bytes; 0 keeps
+    // rclonex's own default.
     const rawBuffer = cfg["rclonex_archive_buffer_size"] ?? "16777216";
     const rclonexBufferSize = Number(rawBuffer);
     const rclonexFlags: string[] = ["--archive-skip-existing"];

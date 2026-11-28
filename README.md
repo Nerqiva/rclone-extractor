@@ -360,7 +360,7 @@ active processes and re-queues every in-flight archive.
 | `max_archive_size` | Ignore archives larger than this: they are never queued and are re-evaluated on every run, so raising the limit takes effect immediately. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
 | `auto_skip_known` | Keep reappearing archives classified as a torrent or website dump skipped automatically (default on; they are never re-queued/re-inspected). Uncheck to re-inspect such reappearing archives on later runs. |
 | `rclonex_archive_password_enabled` + `rclonex_archive_password` | RcloneX flag `--archive-password` (default off): password for encrypted RAR/7Z archives (multivolume sets included). The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
-| `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (how much of the archive is buffered in memory while rclonex reads random-access formats such as 7Z/ISO). Bytes; `0` keeps rclonex's own default. The Configuration page asks for MB/GB. |
+| `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. Native 7z and RAR memory comes from the archive dictionary. `0` keeps rclonex's own default. The Configuration page asks for MB/GB. |
 | `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. |
 | `trash_subdir` | Folder the processed archive is moved into (default `.Trash`). |
 | `tmp_dir` | Where rclone extracts archives temporarily (default `.Rclone-Extractor-tmp`). A relative path resolves inside `scan_root`; use `remote:path/to/dir` or `/abs/local/path` to extract elsewhere. Extraction output that may be resumed lives under `<tmp_dir>/resume/<queue-id>/<stem>`. |
@@ -600,8 +600,9 @@ TAR; there is no toggle.
   are classified on the extracted tree like the RcloneX formats.
 - **Flags**: `--archive-password` (encrypted at rest, blank field on save
   keeps the stored value, **Clear** removes it) and `--archive-window-size`
-  (bytes; `0` disables caching) are exposed as Configuration checkboxes, all
-  **off by default**. Use `rclonex_extract_extra_flags` for other `--archive-*`
+  (ranged read cache in bytes; `0` keeps rclonex's own default) are exposed as
+  Configuration checkboxes, all **off by default**. Use
+  `rclonex_extract_extra_flags` for other `--archive-*`
   flags; they reach rclonex only and never the rclone binary, where they would
   make every command fail.
 - **Docker**: at every container start the entrypoint refreshes **rclone** and

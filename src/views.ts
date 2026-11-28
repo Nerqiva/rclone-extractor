@@ -327,7 +327,7 @@ export async function configForm(note = ""): Promise<string> {
       {
         unset: bufferOff,
         key: "rclonex_archive_buffer_size",
-        desc: "Sliding-window buffer in memory for rclonex reads (7Z, ISO). 0 keeps rclonex's own default.",
+        desc: "Ranged read cache for remote archives. Smaller values cut memory for TAR and uncompressed containers. Native 7z and RAR memory comes from the archive dictionary; 0 keeps rclonex's own default.",
       },
     ),
   )}

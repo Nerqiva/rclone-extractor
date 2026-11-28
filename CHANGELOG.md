@@ -64,6 +64,7 @@ to `main`.
   **Add** puts it back. The flag lives only in memory for the current run.
 
 ### Changed
+- **RcloneX buffer help text now matches the extraction engine.** The setting is described as a ranged read cache for remote archives. Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. Native 7z and RAR memory comes from the archive dictionary. No behavior changed.
 - **Duplicate CSS overrides were consolidated.** Focus rings use the later 3px offset, stage badges share one purple token at 0.16 alpha, and the confirm modal keeps its 200 z-index. The old early rules and trailing overrides are gone.
 - **One poll registry drives queue, downloads, log and errors.** Opening a live view runs its first poll once instead of also allowing an immediate duplicate tick from the timer.
 - **Copy failures include the server's error text.** Both log-copy paths now show the reason in the toast instead of a bare "Copy failed" message.
