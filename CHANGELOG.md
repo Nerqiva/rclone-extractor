@@ -262,6 +262,10 @@ to `main`.
   to rclonex as `RCLONE_ARCHIVE_PASSWORD` and never appears in argv, the
   redacted command line or the raw command log. `tests/rclonex.test.ts`
   covers it.
+- **Hard stop during extraction is covered end to end.** A real run now posts
+  the Hard stop route while rclonex is extracting and checks that the archive
+  is re-queued with no promote or trash command.
+  `tests/skip-inflight.test.ts` covers it.
 - **Skipping a listing no longer fails the run when the child has already exited.**
   The listing loop called `proc.kill()` without handling a failure, so an EACCES
   from an exited child escaped as `engine_error`. Failed kills are now ignored

@@ -1,5 +1,12 @@
-import { test, expect, beforeAll } from "bun:test";
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
+import { test, expect, beforeAll, beforeEach } from "bun:test";
+import {
+  mkdtempSync,
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  existsSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -83,6 +90,13 @@ exit 0
   app.route("/", actions);
 });
 
+beforeEach(async () => {
+  rmSync(rcloneLog, { force: true });
+  rmSync(rclonexLog, { force: true });
+  await setSetting("scan_cache_key", "");
+  await setSetting("scan_cache_state", "incomplete");
+});
+
 test("skipping an in-flight extraction halts it before promote and trash", async () => {
   const running = runEngine();
   const deadline = Date.now() + 5000;
@@ -100,6 +114,32 @@ test("skipping an in-flight extraction halts it before promote and trash", async
   const res = await app.request("/run/skip", { method: "POST", body: form });
   expect(res.status).toBe(200);
   expect(await res.text()).toContain("Skipping");
+
+  await running;
+
+  const row = await store.get1<{ status: string; error_kind: string | null }>(
+    "SELECT status, error_kind FROM archives WHERE path='one.zip'",
+  );
+  expect(row?.status).toBe("queued");
+  expect(row?.error_kind).toBeNull();
+  const rcloneCommands = logText(rcloneLog);
+  expect(rcloneCommands).not.toContain(" move ");
+  expect(rcloneCommands).not.toContain(" moveto ");
+}, 15_000);
+
+test("hard stopping an in-flight extraction halts it before promote and trash", async () => {
+  const running = runEngine();
+  const deadline = Date.now() + 5000;
+  while (!logText(rclonexLog).includes("archive extract") && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  expect(logText(rclonexLog)).toContain("archive extract");
+
+  const form = new FormData();
+  form.set("mode", "hard");
+  const res = await app.request("/run/stop", { method: "POST", body: form });
+  expect(res.status).toBe(200);
+  expect(await res.text()).toContain("Stopping immediately");
 
   await running;
 
