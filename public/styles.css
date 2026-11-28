@@ -1325,7 +1325,7 @@ textarea {
 
 .info-tip {
   position: relative;
-  display: inline-flex;
+  display: inline;
   flex: none;
 }
 .info-i {
@@ -1653,6 +1653,7 @@ textarea {
 }
 .modal-actions {
   display: flex;
+  align-items: flex-start;
   gap: 10px;
   justify-content: flex-end;
   flex-wrap: wrap;

@@ -189,6 +189,10 @@ to `main`.
   `/run/skip` during an in-flight extraction and asserts the process is killed
   before promote or trash, leaving the archive queued.
   `tests/skip-inflight.test.ts` covers it.
+- **Dialog buttons and info icons line up with their neighbours.** Cancel in the
+  stop dialog now keeps the same height as Soft stop and Hard stop instead of
+  stretching to the choice notes. Info icons sit at superscript height beside
+  labels again; `inline-flex` had made `vertical-align: super` ineffective.
 - **Skip controls stay skipped in the UI.** Skip listing and Skip inspection
   now render a skipping note, and Skip archive marks its job card **Skipping…**
   in the progress panel. Skip inspection posts the inspected archive's id, so
