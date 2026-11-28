@@ -175,7 +175,7 @@ export async function configForm(note = ""): Promise<string> {
     settingRow(
       "Scan root",
       s.scan_root || "not set",
-      `<label class="field"><input type="text" name="scan_root" value="${esc(s.scan_root ?? "")}" placeholder="remote:path or /local/path" aria-label="scan_root"></label>`,
+      `<label class="field"><input type="text" name="scan_root" value="${esc(s.scan_root ?? "")}" placeholder="remote:path or /local/path" aria-label="Scan root"></label>`,
       {
         unset: !s.scan_root,
         key: "scan_root",
@@ -200,7 +200,7 @@ export async function configForm(note = ""): Promise<string> {
       settingRow(
         field.label,
         s[field.key] || "none",
-        `<label class="field"><input type="text" name="${esc(field.key)}" value="${esc(s[field.key] ?? "")}" placeholder="--flag value" aria-label="${esc(field.key)}"></label>`,
+        `<label class="field"><input type="text" name="${esc(field.key)}" value="${esc(s[field.key] ?? "")}" placeholder="--flag value" aria-label="${esc(field.label)}"></label>`,
         { key: field.key, desc: field.desc },
       ),
     ).join(""),
@@ -210,13 +210,13 @@ export async function configForm(note = ""): Promise<string> {
     settingRow(
       "Queue limit",
       s.queue_max ?? "500",
-      `<label class="field"><input type="number" name="queue_max" min="1" value="${esc(s.queue_max ?? "500")}" aria-label="queue_max"></label>`,
+      `<label class="field"><input type="number" name="queue_max" min="1" value="${esc(s.queue_max ?? "500")}" aria-label="Queue limit"></label>`,
       { key: "queue_max", desc: "Maximum number of archives queued per run." },
     ) +
     settingRow(
       "Concurrency",
       s.concurrency ?? "1",
-      `<label class="field"><input type="number" name="concurrency" min="1" max="${MAX_CONCURRENCY}" step="1" value="${esc(s.concurrency ?? "1")}" aria-label="concurrency"></label>`,
+      `<label class="field"><input type="number" name="concurrency" min="1" max="${MAX_CONCURRENCY}" step="1" value="${esc(s.concurrency ?? "1")}" aria-label="Concurrency"></label>`,
       {
         key: "concurrency",
         desc: `Archives processed at the same time (1 to ${MAX_CONCURRENCY}). The scan and queue stay serial. Applies from the next run.`,
@@ -225,7 +225,7 @@ export async function configForm(note = ""): Promise<string> {
     settingRow(
       "Retry cooldown",
       `${s.retry_cooldown_seconds ?? "60"} s`,
-      `<label class="field"><input type="number" name="retry_cooldown_seconds" min="0" max="86400" step="1" value="${esc(s.retry_cooldown_seconds ?? "60")}" aria-label="retry_cooldown_seconds"></label>`,
+      `<label class="field"><input type="number" name="retry_cooldown_seconds" min="0" max="86400" step="1" value="${esc(s.retry_cooldown_seconds ?? "60")}" aria-label="Retry cooldown"></label>`,
       {
         key: "retry_cooldown_seconds",
         desc: "Wait before retrying a failed extract, move or trash. Each retry doubles the wait (default 60s).",
@@ -235,8 +235,8 @@ export async function configForm(note = ""): Promise<string> {
       "Smallest archive",
       formatSizeLimit(minSizeBytes),
       `<label class="field"><div class="field-inline">
-        <input type="number" name="min_archive_size" min="0" step="any" value="${esc(minSizeSplit.value)}" placeholder="0" aria-label="min_archive_size">
-        <select name="min_archive_size_unit" aria-label="min_archive_size unit">
+        <input type="number" name="min_archive_size" min="0" step="any" value="${esc(minSizeSplit.value)}" placeholder="0" aria-label="Smallest archive">
+        <select name="min_archive_size_unit" aria-label="Smallest archive unit">
           <option value="MB"${minSizeSplit.unit === "MB" ? " selected" : ""}>MB</option>
           <option value="GB"${minSizeSplit.unit === "GB" ? " selected" : ""}>GB</option>
         </select>
@@ -251,8 +251,8 @@ export async function configForm(note = ""): Promise<string> {
       "Largest archive",
       formatSizeLimit(maxSizeBytes),
       `<label class="field"><div class="field-inline">
-        <input type="number" name="max_archive_size" min="0" step="any" value="${esc(maxSizeSplit.value)}" placeholder="0" aria-label="max_archive_size">
-        <select name="max_archive_size_unit" aria-label="max_archive_size unit">
+        <input type="number" name="max_archive_size" min="0" step="any" value="${esc(maxSizeSplit.value)}" placeholder="0" aria-label="Largest archive">
+        <select name="max_archive_size_unit" aria-label="Largest archive unit">
           <option value="MB"${maxSizeSplit.unit === "MB" ? " selected" : ""}>MB</option>
           <option value="GB"${maxSizeSplit.unit === "GB" ? " selected" : ""}>GB</option>
         </select>
@@ -266,7 +266,7 @@ export async function configForm(note = ""): Promise<string> {
     settingRow(
       "Sort by",
       s.sort_by ?? "path",
-      `<label class="field"><select name="sort_by" aria-label="sort_by">
+      `<label class="field"><select name="sort_by" aria-label="Sort by">
         <option value="path"${sel(s.sort_by ?? "path", "path")}>path</option>
         <option value="size"${sel(s.sort_by ?? "path", "size")}>size</option>
       </select></label>`,
@@ -275,7 +275,7 @@ export async function configForm(note = ""): Promise<string> {
     settingRow(
       "Sort direction",
       s.sort_dir ?? "asc",
-      `<label class="field"><select name="sort_dir" aria-label="sort_dir">
+      `<label class="field"><select name="sort_dir" aria-label="Sort direction">
         <option value="asc"${sel(s.sort_dir ?? "asc", "asc")}>ascending</option>
         <option value="desc"${sel(s.sort_dir ?? "asc", "desc")}>descending</option>
       </select></label>`,
@@ -287,13 +287,13 @@ export async function configForm(note = ""): Promise<string> {
     settingRow(
       "Extract to",
       s.tmp_dir || TMP_DIR,
-      `<label class="field"><input type="text" name="tmp_dir" value="${esc(s.tmp_dir ?? "")}" placeholder="${TMP_DIR}" aria-label="tmp_dir"></label>`,
+      `<label class="field"><input type="text" name="tmp_dir" value="${esc(s.tmp_dir ?? "")}" placeholder="${TMP_DIR}" aria-label="Extract to"></label>`,
       { key: "tmp_dir", desc: "Where archives are unpacked. Relative paths resolve inside the scan root." },
     ) +
     settingRow(
       "Trash folder",
       s.trash_subdir ?? TRASH,
-      `<label class="field"><input type="text" name="trash_subdir" value="${esc(s.trash_subdir ?? TRASH)}" aria-label="trash_subdir"></label>`,
+      `<label class="field"><input type="text" name="trash_subdir" value="${esc(s.trash_subdir ?? TRASH)}" aria-label="Trash folder"></label>`,
       { key: "trash_subdir", desc: "Folder processed archives are moved to." },
     ),
   )}
@@ -308,7 +308,7 @@ export async function configForm(note = ""): Promise<string> {
     `<div class="setting setting-toggle setting-compound">
       <span class="setting-label"><input type="checkbox" name="rclonex_archive_password_enabled" id="rclonex-pw"${s.rclonex_archive_password_enabled === "1" ? " checked" : ""}> <label for="rclonex-pw">Archive password <code class="setting-key">rclonex_archive_password</code> ${info("Password for encrypted RAR/7Z archives. Blank keeps the stored one.", "rclonex_archive_password")}</label></span>
       <span class="field-inline">
-        <input class="check-input" type="password" name="rclonex_archive_password" placeholder="${s.rclonex_archive_password ? "leave blank to keep stored" : "not set"}" autocomplete="new-password" aria-label="rclonex archive password">
+        <input class="check-input" type="password" name="rclonex_archive_password" placeholder="${s.rclonex_archive_password ? "leave blank to keep stored" : "not set"}" autocomplete="new-password" aria-label="Archive password">
         <button type="button" class="btn small" hx-post="/config/rclonex-clear" hx-target="#config-form" hx-swap="outerHTML" data-confirm="Clear stored archive password?|Clear password"><span class="spinner" aria-hidden="true"></span>Clear</button>
       </span>
     </div>`,
@@ -319,8 +319,8 @@ export async function configForm(note = ""): Promise<string> {
       "Archive buffer",
       bufferOff ? "rclonex default" : formatSizeLimit(bufferBytes),
       `<label class="field"><div class="field-inline">
-        <input type="number" name="rclonex_archive_buffer_size" min="0" step="any" value="${esc(bufferOff ? "0" : bufferSplit.value)}" placeholder="0" aria-label="rclonex_archive_buffer_size">
-        <select name="rclonex_archive_buffer_size_unit" aria-label="rclonex_archive_buffer_size unit">
+        <input type="number" name="rclonex_archive_buffer_size" min="0" step="any" value="${esc(bufferOff ? "0" : bufferSplit.value)}" placeholder="0" aria-label="Archive buffer">
+        <select name="rclonex_archive_buffer_size_unit" aria-label="Archive buffer unit">
           <option value="MB"${bufferSplit.unit === "MB" ? " selected" : ""}>MB</option>
           <option value="GB"${bufferSplit.unit === "GB" ? " selected" : ""}>GB</option>
         </select>

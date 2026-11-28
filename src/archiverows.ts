@@ -71,8 +71,8 @@ export function renderArchiveLogRows(
         logId: `ar-log-${idAttr}`,
         copyHref: `/download/archive/${idAttr}?kind=extract`,
         downloadHref: `/download/archive/${idAttr}`,
-        copyAria: `Copy log for ${esc(name)}`,
-        downloadAria: `Download log for ${esc(name)}`,
+        copyAria: `Copy log for ${name}`,
+        downloadAria: `Download log for ${name}`,
       });
       return `<div class="error-card">
         <div class="error-card-head">

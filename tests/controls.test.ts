@@ -1,5 +1,6 @@
 import { test, expect, beforeEach } from "bun:test";
 import { controlsFragment } from "../src/views";
+import { layout } from "../src/ui";
 import { engineState } from "../src/engine";
 
 beforeEach(() => {
@@ -114,4 +115,10 @@ test("running with concurrency > 1 shows the active-worker count", () => {
   engineState.activeIds = new Set([1, 2]);
   const html = controlsFragment();
   expect(html).toContain("2/4 workers");
+});
+
+test("stop modal explains both stop modes without opening a tooltip", () => {
+  const html = layout("Progress", "<p>x</p>", "dashboard");
+  expect(html).toContain("Finish in-flight archives, then stop.");
+  expect(html).toContain("Abort in-flight archives immediately.");
 });

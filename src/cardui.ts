@@ -67,10 +67,18 @@ export function logToggleButton(id: string, logId: string, ghost = false): strin
   return `<button class="btn small${ghost ? " ghost" : ""}" type="button" data-log-toggle="${id}" aria-expanded="false" aria-controls="${logId}">Log view</button>`;
 }
 
+// Escapes characters that can break a double-quoted attribute. Callers that
+// already ran esc() stay unchanged, so names are never encoded twice.
+function escAttr(s: string): string {
+  return String(s).replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 export function logActions(o: LogActionsOptions): string {
-  const copy = `<button class="btn small" type="button" data-copy-url="${o.copyHref}" title="${o.copyTitle || "Copy the archive log"}" aria-label="${o.copyAria || `Copy log for ${esc(o.name)}`}">${o.copyLabel || "Copy log"}</button>`;
+  const copy = `<button class="btn small" type="button" data-copy-url="${escAttr(o.copyHref)}" title="${escAttr(o.copyTitle || "Copy the archive log")}" aria-label="${escAttr(o.copyAria || `Copy log for ${esc(o.name)}`)}">${o.copyLabel || "Copy log"}</button>`;
+  // downloadAttrs is a literal attribute list built from URL-encoded ids,
+  // not a value; escaping it would encode its own delimiters.
   const downloadAttrs = o.downloadAttrs ? ` ${o.downloadAttrs}` : "";
-  const downloadAria = o.downloadAria ? ` aria-label="${o.downloadAria}"` : "";
-  const download = `<a class="btn small ghost" href="${o.downloadHref}"${downloadAttrs}${downloadAria}>Download</a>`;
+  const downloadAria = o.downloadAria ? ` aria-label="${escAttr(o.downloadAria)}"` : "";
+  const download = `<a class="btn small ghost" href="${escAttr(o.downloadHref)}"${downloadAttrs}${downloadAria}>Download</a>`;
   return logToggleButton(o.id, o.logId) + copy + download;
 }

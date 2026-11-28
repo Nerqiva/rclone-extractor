@@ -89,8 +89,14 @@ const MODALS = `<div class="modal-overlay" id="stop-modal" hidden role="dialog" 
       <!-- hx-swap="none" swaps nothing but still runs the stop request and
            the HX-Trigger toast on every page (incl. those without #controls);
            the polling controls refresh themselves on the next tick. -->
-      <button type="button" class="btn danger" hx-post="/run/stop" hx-vals='{"mode":"soft"}' hx-target="body" hx-swap="none" data-modal-close>Soft stop</button>
-      <button type="button" class="btn danger solid" hx-post="/run/stop" hx-vals='{"mode":"hard"}' hx-target="body" hx-swap="none" data-modal-close>Hard stop</button>
+      <div class="modal-choice">
+        <button type="button" class="btn danger" hx-post="/run/stop" hx-vals='{"mode":"soft"}' hx-target="body" hx-swap="none" data-modal-close>Soft stop</button>
+        <span class="modal-choice-note">Finish in-flight archives, then stop.</span>
+      </div>
+      <div class="modal-choice">
+        <button type="button" class="btn danger solid" hx-post="/run/stop" hx-vals='{"mode":"hard"}' hx-target="body" hx-swap="none" data-modal-close>Hard stop</button>
+        <span class="modal-choice-note">Abort in-flight archives immediately.</span>
+      </div>
       <button type="button" class="btn ghost" data-modal-close>Cancel</button>
     </div>
   </div>

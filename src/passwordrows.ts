@@ -56,14 +56,14 @@ export function renderPasswordList(rows: PasswordRow[]): string {
       const disabled = pending ? " disabled" : "";
       const action = inTrash
         ? `<button class="btn small"${disabled} hx-post="/archives/${idAttr}/restore" hx-target="#pw-list" hx-swap="outerHTML">Restore</button>`
-        : `<button class="btn small danger"${disabled} hx-post="/archives/${idAttr}/delete" hx-target="#pw-list" hx-swap="outerHTML" data-confirm="Move this archive to the trash folder?|Delete">Delete</button>`;
+        : `<button class="btn small danger"${disabled} aria-label="Delete ${esc(name)} (move to trash)" hx-post="/archives/${idAttr}/delete" hx-target="#pw-list" hx-swap="outerHTML" data-confirm="Move this archive to the trash folder?|Delete">Delete</button>`;
       const actions = logActions({
         id: idAttr,
         name,
         logId: `pw-log-${idAttr}`,
         copyHref: `/download/archive/${idAttr}?kind=extract`,
         downloadHref: `/download/archive-file/${idAttr}`,
-        copyAria: `Copy log for ${esc(name)}`,
+        copyAria: `Copy log for ${name}`,
         downloadAttrs: `data-download-archive data-archive-id="${idAttr}"`,
       }) + action;
       return `<div class="error-card">

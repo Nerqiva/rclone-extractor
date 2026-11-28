@@ -61,15 +61,17 @@
     if (!container) return "";
     var cards = container.querySelectorAll(".error-card");
     if (cards.length === 0) return "";
-    var lines = ["archive\tkind\tlast update"];
+    var lines = ["archive\tkind\tstage\tlast update"];
     cards.forEach(function (card) {
       var name = card.querySelector(".error-name");
       var pill = card.querySelector(".pill");
+      var stage = card.querySelector(".stage-badge");
       var muted = card.querySelector(".error-card-foot .muted");
       lines.push(
         [
           (name ? name.textContent : "").trim(),
           (pill ? pill.textContent : "").trim(),
+          (stage ? stage.textContent : "").trim(),
           (muted ? muted.getAttribute("title") || muted.textContent : "").trim(),
         ].join("\t"),
       );
@@ -163,6 +165,12 @@
         for (var i = 0; i < remove && viewer.firstChild; i++) {
           viewer.removeChild(viewer.firstChild);
         }
+        var oldNotice = viewer.querySelector(".log-omitted");
+        if (oldNotice) viewer.removeChild(oldNotice);
+        var notice = document.createElement("div");
+        notice.className = "log-omitted";
+        notice.textContent = "older lines omitted";
+        viewer.insertBefore(notice, viewer.firstChild);
       }
       var frag = document.createDocumentFragment();
       htmlStrings.forEach(function (html) {

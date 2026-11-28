@@ -253,7 +253,7 @@ function jobCards(jobs: JobView[]): string {
     const label = job.phase || stageLabel(job.status);
     const skip =
       withSkip && job.status === "active" && job.phase !== "Moving to trash"
-        ? `<button class="btn small ghost" hx-post="/run/skip" hx-vals='{"target":"archive","id":"${job.id}"}' hx-target="#controls" hx-swap="outerHTML">Skip archive</button>`
+        ? `<button class="btn small ghost" aria-label="Skip ${esc(job.name)}" hx-post="/run/skip" hx-vals='{"target":"archive","id":"${job.id}"}' hx-target="#controls" hx-swap="outerHTML">Skip archive</button>`
         : "";
     const logToggle = logToggleButton(String(job.id), `job-log-${job.id}`, true);
     return `<article class="card job-card ${jobStatusClass(job.status)}">
@@ -322,7 +322,7 @@ export async function progressPanel(): Promise<string> {
     s.running && engineState.stopRequested
       ? engineState.forceStop
         ? `<p class="warn-line">Stopping immediately. All in-flight archives were aborted.</p>`
-        : `<p class="warn-line">Stop requested. In-flight archives finish first, then the task stops. Click <strong>Force stop</strong> to stop immediately.</p>`
+        : `<p class="warn-line">Stop requested. In-flight archives finish first, then the task stops. Click <strong>Hard stop</strong> to stop immediately.</p>`
       : "";
   const reason = s.interruptReason;
   const timeSuffix = s.finishedAt
