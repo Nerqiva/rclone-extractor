@@ -21,6 +21,12 @@ export function queueSkipButton(id: number, rel: string, skipped: boolean): stri
 
 export function controlsFragment(): string {
   const running = engineState.running;
+  if (engineState.starting) {
+    return `<div id="controls" class="btn-row controls-row" hx-get="/dashboard/controls" hx-trigger="every 1s" hx-swap="morphdom" data-engine-state="starting">
+    <span class="controls-note muted"><span class="spinner" aria-hidden="true"></span>Starting…</span>
+    ${queueToggleButton()}
+  </div>`;
+  }
   if (!running) {
     return `<div id="controls" class="controls-idle" data-engine-state="idle">
     <form class="controls-start" hx-post="/run/start" hx-target="#controls" hx-swap="outerHTML">
@@ -43,18 +49,25 @@ export function controlsFragment(): string {
   const skips: string[] = [];
   if (stage === "listing" && activity === "Listing archives") {
     skips.push(
-      `<button class="btn small ghost" hx-post="/run/skip" hx-vals='{"target":"listing"}' hx-target="#controls" hx-swap="outerHTML">Skip listing</button>${info(
-        "Stop the scan; continue with the stored queue. This run only.",
-        "Skip listing",
-      )}`,
+      engineState.skipListing
+        ? `<span class="controls-note warn-line skip-note">Skipping listing…</span>`
+        : `<button class="btn small ghost" hx-post="/run/skip" hx-vals='{"target":"listing"}' hx-target="#controls" hx-swap="outerHTML" hx-sync="closest #controls:replace">Skip listing</button>${info(
+            "Stop the scan; continue with the stored queue. This run only.",
+            "Skip listing",
+          )}`,
     );
   }
+  const inspecting = [...engineState.jobs.values()].find(
+    (job) => job.status === "active" && job.phase === "Inspecting archive",
+  );
   if (activity === "Inspecting archive" && engineState.archiveInFlight) {
     skips.push(
-      `<button class="btn small ghost" hx-post="/run/skip" hx-vals='{"target":"inspection"}' hx-target="#controls" hx-swap="outerHTML">Skip inspection</button>${info(
-        "Treat inspection as passed for this archive. This run only.",
-        "Skip inspection",
-      )}`,
+      inspecting?.skipInspection
+        ? `<span class="controls-note warn-line skip-note">Skipping inspection…</span>`
+        : `<button class="btn small ghost" hx-post="/run/skip" hx-vals='{"target":"inspection"${inspecting ? `,"id":"${inspecting.id}"` : ""}}' hx-target="#controls" hx-swap="outerHTML" hx-sync="closest #controls:replace">Skip inspection</button>${info(
+            "Treat inspection as passed for this archive. This run only.",
+            "Skip inspection",
+          )}`,
     );
   }
   const skipCluster = skips.length

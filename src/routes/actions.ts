@@ -23,6 +23,7 @@ import { loadTmpDirSettings } from "../tmpsweep";
 import { parseTrashSubdir, TRASH } from "../archive";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { controlsFragment, configForm, queueSkipButton } from "../views";
+import { progressPanel } from "./dashboard";
 import { EXTRA_FLAG_FIELDS, validateExtraFlags } from "../extraflags";
 
 const MAX_CONF_BYTES = 5 * 1024 * 1024;
@@ -59,6 +60,8 @@ actions.post("/run/start", async (c) => {
     }
     const confNotice = pendingRcloneConfNotice();
     // runEngine never rejects (it handles errors internally); log defensively.
+    // It marks `starting` synchronously, so this response is not the idle
+    // Start form; the controls poll swaps in running controls once ready.
     void runEngine().catch((e) => console.error("engine crashed:", String(e)));
     if (confNotice) return c.html(controlsFragment(), 200, toastTriggerHeaders(confNotice, "err"));
     return c.html(controlsFragment(), 200, toastTriggerHeaders("Task started."));
@@ -111,7 +114,10 @@ actions.post("/run/skip", async (c) => {
       : target === "inspection"
         ? "Inspection skipped. Extracting this archive."
         : "Archive skipped. It stays queued for the next run.";
-  return c.html(controlsFragment(), 200, toastTriggerHeaders(msg));
+  // A skip listing/inspection is a control change; a skip archive is a job
+  // change, so its response refreshes the progress panel that owns the card.
+  const fragment = target === "archive" ? await progressPanel() : controlsFragment();
+  return c.html(fragment, 200, toastTriggerHeaders(msg));
 });
 
 actions.post("/run/queue-toggle", async (c) => {

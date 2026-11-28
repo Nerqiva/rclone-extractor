@@ -559,11 +559,40 @@
     try { Notification.requestPermission(); } catch (e) { /* permission prompt unavailable */ }
   });
 
+  // Cancel must discard what the user typed, not just collapse the editor.
+  // Values are kept on the row so the rest of the form stays untouched.
+  function rememberFields(setting) {
+    var fields = setting.querySelectorAll("input, select, textarea");
+    var saved = [];
+    for (var i = 0; i < fields.length; i++) {
+      saved.push({
+        field: fields[i],
+        value: fields[i].value,
+        checked: fields[i].checked,
+        selectedIndex: fields[i].selectedIndex,
+      });
+    }
+    setting.appOriginalFields = saved;
+  }
+  function restoreFields(setting) {
+    var saved = setting.appOriginalFields || [];
+    for (var i = 0; i < saved.length; i++) {
+      var item = saved[i];
+      item.field.value = item.value;
+      if (typeof item.checked === "boolean") item.field.checked = item.checked;
+      if (typeof item.selectedIndex === "number" && item.selectedIndex >= 0) {
+        item.field.selectedIndex = item.selectedIndex;
+      }
+    }
+    setting.appOriginalFields = null;
+  }
+
   document.body.addEventListener("click", function (event) {
     var edit = event.target.closest ? event.target.closest("[data-edit]") : null;
     if (edit) {
       var setting = edit.closest(".setting");
       if (setting) {
+        rememberFields(setting);
         setting.classList.add("editing");
         var focusable = setting.querySelector("input, textarea, select");
         if (focusable) focusable.focus();
@@ -573,7 +602,10 @@
     var cancel = event.target.closest ? event.target.closest("[data-cancel]") : null;
     if (cancel) {
       var editing = cancel.closest(".setting");
-      if (editing) editing.classList.remove("editing");
+      if (editing) {
+        restoreFields(editing);
+        editing.classList.remove("editing");
+      }
       return;
     }
     var toggle = event.target.closest ? event.target.closest("[data-log-toggle]") : null;

@@ -1,4 +1,6 @@
 import { test, expect, beforeEach } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { controlsFragment } from "../src/views";
 import { layout } from "../src/ui";
 import { logActions } from "../src/cardui";
@@ -191,4 +193,148 @@ test("row caps are visible once the lists are full", () => {
   }));
   expect(renderPasswordList(passwordRows)).toContain("first 200 password-protected archives");
   expect(renderPasswordList(passwordRows)).toContain('aria-label="Restore file-1.zip"');
+});
+
+// The config Edit/Cancel handlers live in the shipped client script. A tiny
+// element shim lets the test drive them through the same click events a user
+// produces, without a DOM dependency.
+class FakeField {
+  tagName: string;
+  attrs: Record<string, string>;
+  parent: FakeField | null = null;
+  children: FakeField[] = [];
+  value: string;
+  checked = false;
+  selectedIndex = -1;
+  classes = new Set<string>();
+  classList: {
+    add(c: string): void;
+    remove(c: string): void;
+    contains(c: string): boolean;
+  };
+
+  constructor(tag: string, attrs: Record<string, string> = {}, value = "") {
+    this.tagName = tag.toUpperCase();
+    this.attrs = attrs;
+    this.value = value;
+    this.classList = {
+      add: (c) => this.classes.add(c),
+      remove: (c) => this.classes.delete(c),
+      contains: (c) => this.classes.has(c),
+    };
+  }
+
+  append(child: FakeField): void {
+    child.parent = this;
+    this.children.push(child);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs[name] ?? null;
+  }
+
+  matches(selector: string): boolean {
+    if (selector.startsWith(".")) return this.classes.has(selector.slice(1));
+    if (selector.startsWith("[")) {
+      return Object.prototype.hasOwnProperty.call(this.attrs, selector.slice(1, -1));
+    }
+    return this.tagName === selector.toUpperCase();
+  }
+
+  closest(selector: string): FakeField | null {
+    let current: FakeField | null = this;
+    while (current) {
+      if (current.matches(selector)) return current;
+      current = current.parent;
+    }
+    return null;
+  }
+
+  querySelectorAll(selector: string): FakeField[] {
+    const found: FakeField[] = [];
+    for (const part of selector.split(",")) {
+      const wanted = part.trim();
+      const walk = (node: FakeField): void => {
+        for (const child of node.children) {
+          if (child.matches(wanted)) found.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+    }
+    return found;
+  }
+
+  querySelector(selector: string): FakeField | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
+  addEventListener(type: string, listener: (event: { type: string; target: FakeField }) => void): void {
+    if (type === "click") clickListeners.push(listener);
+  }
+
+  focus(): void { /* no focus tracking needed for this assertion */ }
+  click(): void {
+    for (const listener of [...clickListeners]) listener({ type: "click", target: this });
+  }
+}
+
+const clickListeners: Array<(event: { type: string; target: FakeField }) => void> = [];
+
+function loadClientScript(): void {
+  const body = new FakeField("body");
+  const doc = {
+    body,
+    activeElement: null as FakeField | null,
+    addEventListener: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    createElement: (tag: string) => new FakeField(tag),
+  };
+  const win = {
+    document: doc,
+    htmx: undefined,
+    matchMedia: () => ({ matches: false }),
+    localStorage: { getItem: () => null, setItem: () => {} },
+    addEventListener: () => {},
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+  };
+  const source = readFileSync(join(import.meta.dir, "..", "public", "app.js"), "utf8");
+  const run = new Function(
+    "window", "document", "Element", "Notification", "navigator",
+    "fetch", "requestAnimationFrame", "setTimeout", "setInterval", "clearTimeout",
+    "morphdom", "htmx", source,
+  );
+  run(
+    win, doc, FakeField, undefined, undefined,
+    () => Promise.resolve({ ok: false }),
+    (cb: () => void) => cb(),
+    win.setTimeout, win.setInterval, win.clearTimeout,
+    undefined, undefined,
+  );
+}
+
+test("config Cancel restores the original field value and collapses the editor", () => {
+  loadClientScript();
+  const body = new FakeField("body");
+  const setting = new FakeField("div");
+  setting.classes.add("setting");
+  const edit = new FakeField("button", { "data-edit": "" });
+  const input = new FakeField("input", { name: "scan_root" }, "remote:original");
+  const cancel = new FakeField("button", { "data-cancel": "" });
+  setting.append(edit);
+  setting.append(input);
+  setting.append(cancel);
+  body.append(setting);
+
+  edit.click();
+  expect(setting.classList.contains("editing")).toBe(true);
+  input.value = "typed-then-cancelled";
+
+  cancel.click();
+  expect(setting.classList.contains("editing")).toBe(false);
+  expect(input.value).toBe("remote:original");
 });

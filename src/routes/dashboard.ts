@@ -32,6 +32,7 @@ interface JobView {
   cooldownUntil: number;
   order: number;
   finishedAt: string;
+  skipping: boolean;
 }
 
 interface Snapshot {
@@ -72,6 +73,7 @@ function jobViews(): JobView[] {
       cooldownUntil: job.cooldownUntil,
       order: job.order,
       finishedAt: job.finishedAt,
+      skipping: job.skipArchive,
     });
   }
   const active = jobs
@@ -253,7 +255,9 @@ function jobCards(jobs: JobView[]): string {
     const label = job.phase || stageLabel(job.status);
     const skip =
       withSkip && job.status === "active" && job.phase !== "Moving to trash"
-        ? `<button class="btn small ghost" aria-label="Skip ${esc(job.name)}" hx-post="/run/skip" hx-vals='{"target":"archive","id":"${job.id}"}' hx-target="#controls" hx-swap="outerHTML">Skip archive</button>`
+        ? job.skipping
+          ? `<span class="pill warn skip-pill">Skipping…</span>`
+          : `<button class="btn small ghost" aria-label="Skip ${esc(job.name)}" hx-post="/run/skip" hx-vals='{"target":"archive","id":"${job.id}"}' hx-target="#dashboard-panel" hx-swap="morphdom" hx-sync="closest #dashboard-panel:replace">Skip archive</button>`
         : "";
     const logToggle = logToggleButton(String(job.id), `job-log-${job.id}`, true, job.name);
     return `<article class="card job-card ${jobStatusClass(job.status)}">

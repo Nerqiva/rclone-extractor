@@ -89,6 +89,10 @@ export type PasswordMoveResult =
 
 export const engineState = {
   running: false,
+  // Set synchronously when runEngine starts, before its first await, so the
+  // Start response already shows a starting state. Cleared once the guarded
+  // region reaches `running`, or on any preflight failure.
+  starting: false,
   runId: 0,
   stage: "idle", // idle|listing|queueing|extracting|finished|error
   currentCommand: "",
@@ -780,6 +784,9 @@ export async function finalizeCurrentRun(reason: string): Promise<number> {
 
 export async function runEngine(): Promise<void> {
   if (engineState.running) return;
+  // Set before the first await so the Start response already shows a starting
+  // state; cleared when the guarded region reaches `running` or on failure.
+  engineState.starting = true;
   engineState.lastError = "";
   engineState.runId = 0;
   engineState.currentCommand = "";
@@ -863,6 +870,7 @@ export async function runEngine(): Promise<void> {
     }
     await logger?.flush();
     await errorLog?.flush();
+    engineState.starting = false;
     engineState.running = false;
   };
 
@@ -916,6 +924,7 @@ export async function runEngine(): Promise<void> {
     engineState.stage = "error";
     engineState.lastError = String(e);
     engineState.finishedAt = now();
+    engineState.starting = false;
     engineState.running = false;
     return;
   }
@@ -956,6 +965,7 @@ export async function runEngine(): Promise<void> {
   try {
     // Only the guarded region owns the running flag; a throw in the preflight
     // above must not leave later starts blocked. The finally clears it.
+    engineState.starting = false;
     engineState.running = true;
     const resumeEnabled = (cfg["resume"] ?? "1") === "1";
     const recovered = await recoverStale(resumeEnabled, undefined, runRowId, true);
@@ -1974,6 +1984,7 @@ export async function runEngine(): Promise<void> {
       deleteRunConfSnapshot(runConf);
     }
     engineState.running = false;
+    engineState.starting = false;
     engineState.currentCommand = "";
     engineState.activity = "";
     engineState.stopRequested = false;
