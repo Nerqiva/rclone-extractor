@@ -97,6 +97,8 @@ CREATE INDEX IF NOT EXISTS idx_archives_status ON archives(status);
 CREATE INDEX IF NOT EXISTS idx_listing_items_listing
   ON archive_listing_items(listing_id, path);
 
+CREATE INDEX IF NOT EXISTS idx_listing_items_path ON archive_listing_items(path);
+
 CREATE INDEX IF NOT EXISTS idx_listings_updated ON archive_listings(updated_at);
 `;
 
@@ -198,6 +200,8 @@ CREATE INDEX IF NOT EXISTS idx_archives_status ON archives(status);
 
 CREATE INDEX IF NOT EXISTS idx_listing_items_listing
   ON archive_listing_items(listing_id, path);
+
+CREATE INDEX IF NOT EXISTS idx_listing_items_path ON archive_listing_items(path);
 
 CREATE INDEX IF NOT EXISTS idx_listings_updated ON archive_listings(updated_at);
 `;

@@ -37,11 +37,11 @@ import {
 import { validateStoredExtraFlags } from "./extraflags";
 import {
   cleanupExpiredListings,
-  ensureArchiveRow,
   excludedStatuses,
   getListing,
   listingItems,
   parseRetentionDays,
+  queueArchives,
   replaceListing,
   setArchiveStatus,
   type FoundArchive,
@@ -68,31 +68,12 @@ import {
   type SkipReason,
 } from "./archive";
 
-/** Attach each set's companion volumes to the queued first volume. */
-async function attachArchiveParts(
-  rows: { path: string; size: number }[],
-): Promise<void> {
-  const partsByKey = new Map<string, { path: string; index: number }[]>();
-  for (const row of rows) {
-    const vol = archiveVolumeOf(row.path);
-    if (!vol || vol.first) continue;
-    const list = partsByKey.get(vol.key) ?? [];
-    list.push({ path: row.path, index: vol.index });
-    partsByKey.set(vol.key, list);
-  }
-  for (const row of rows) {
-    const vol = archiveVolumeOf(row.path);
-    if (!vol || !vol.first) continue;
-    const parts = (partsByKey.get(vol.key) ?? [])
-      .slice()
-      .sort((a, b) => a.index - b.index || a.path.localeCompare(b.path))
-      .map((p) => p.path);
-    await store.run("UPDATE archives SET parts=? WHERE path=?", [
-      JSON.stringify(parts),
-      row.path,
-    ]);
-  }
-}
+// Per-run state for the "first archive per (directory, archive family) gets
+// pre-inspection; the rest of a similar series are extracted first" rule.
+// `ref` is the first archive's base name in the group (set once its
+// inspection produced a verdict); `open` is true when it passed. Created
+// fresh each run. Never persisted.
+type GroupState = { ref: string | null; open: boolean };
 
 export type JobStatus = "queued" | "active" | "done" | "failed" | "skipped";
 
@@ -1349,30 +1330,7 @@ async function runEngineBody(): Promise<void> {
         const primary = sortBy === "size" ? a.size - b.size || byPath : byPath;
         return sortDesc ? -primary : primary;
       });
-    const rows: { id: number; path: string; size: number; parts: string }[] = [];
-    for (const item of candidates.slice(0, queueMax)) {
-      const id = await ensureArchiveRow(item.path, item.size);
-      await store.run("UPDATE archives SET size=? WHERE id=?", [item.size, id]);
-      await setArchiveStatus(id, "queued", null);
-      const row = await store.get1<{ parts: string }>(
-        "SELECT parts FROM archives WHERE id = ?",
-        [id],
-      );
-      rows.push({
-        id,
-        path: item.path,
-        size: item.size,
-        parts: String(row?.parts ?? "[]"),
-      });
-    }
-    await attachArchiveParts(items.map((item) => ({ path: item.path, size: item.size })));
-    for (const row of rows) {
-      const fresh = await store.get1<{ parts: string }>(
-        "SELECT parts FROM archives WHERE id = ?",
-        [row.id],
-      );
-      row.parts = String(fresh?.parts ?? "[]");
-    }
+    const rows = await queueArchives(items, candidates.slice(0, queueMax));
 
     await store.run("UPDATE runs SET total=? WHERE id=?", [rows.length, runRowId]);
     engineState.total = rows.length;

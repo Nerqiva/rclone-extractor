@@ -1,4 +1,4 @@
-import { isSafeRel } from "./archive";
+import { archiveVolumeOf, isSafeRel } from "./archive";
 import { getSetting, store } from "./db";
 
 export { setArchiveStatus } from "./db";
@@ -234,4 +234,65 @@ export async function ensureArchiveRow(path: string, size: number): Promise<numb
     [path],
   );
   return Number(row?.id ?? 0);
+}
+
+export interface QueuedRow {
+  id: number;
+  path: string;
+  size: number;
+  parts: string;
+}
+
+/**
+ * Build the queue in one transaction. Companion volumes come from the whole
+ * listing, not only from the candidate set, so an excluded volume still lands
+ * in its first volume's parts list.
+ */
+export async function queueArchives(
+  all: ListingItem[],
+  candidates: ListingItem[],
+): Promise<QueuedRow[]> {
+  const partsByKey = new Map<string, { path: string; index: number }[]>();
+  for (const item of all) {
+    const vol = archiveVolumeOf(item.path);
+    if (!vol || vol.first) continue;
+    const list = partsByKey.get(vol.key) ?? [];
+    list.push({ path: item.path, index: vol.index });
+    partsByKey.set(vol.key, list);
+  }
+  const partsOf = (path: string): string => {
+    const vol = archiveVolumeOf(path);
+    const parts = (vol ? partsByKey.get(vol.key) ?? [] : [])
+      .slice()
+      .sort((a, b) => a.index - b.index || a.path.localeCompare(b.path))
+      .map((p) => p.path);
+    return JSON.stringify(parts);
+  };
+
+  const ts = nowIso();
+  return store.transaction(async (tx) => {
+    const rows: QueuedRow[] = [];
+    for (const item of candidates) {
+      await tx.run(
+        "INSERT OR IGNORE INTO archives(path, size, status, created_at, updated_at) VALUES(?, ?, 'queued', ?, ?)",
+        [item.path, item.size, ts, ts],
+      );
+      const found = await tx.get1<{ id: number | string }>(
+        "SELECT id FROM archives WHERE path = ?",
+        [item.path],
+      );
+      const id = Number(found?.id ?? 0);
+      const parts = partsOf(item.path);
+      await tx.run(
+        "UPDATE archives SET size = ?, status = 'queued', error_kind = NULL, parts = ?, updated_at = ? WHERE id = ?",
+        [item.size, parts, ts, id],
+      );
+      await tx.run(
+        "UPDATE archive_listing_items SET status = 'queued', updated_at = ? WHERE path = ?",
+        [ts, item.path],
+      );
+      rows.push({ id, path: item.path, size: item.size, parts });
+    }
+    return rows;
+  });
 }

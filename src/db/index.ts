@@ -364,6 +364,9 @@ async function migrateArchiveListings(): Promise<void> {
     "CREATE INDEX IF NOT EXISTS idx_listing_items_listing ON archive_listing_items(listing_id, path)",
   );
   await store.run(
+    "CREATE INDEX IF NOT EXISTS idx_listing_items_path ON archive_listing_items(path)",
+  );
+  await store.run(
     "CREATE INDEX IF NOT EXISTS idx_listings_updated ON archive_listings(updated_at)",
   );
 }

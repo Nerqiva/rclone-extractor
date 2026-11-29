@@ -105,6 +105,10 @@ to `main`.
   lines still succeed. `tests/rclonex-result.test.ts` covers both cases.
 
 ### Changed
+- **The queue is built in one database transaction.** Per-archive inserts,
+  status updates and parts lookups no longer open a connection each, and
+  `archive_listing_items.path` is indexed, so "Building queue" stays fast on
+  large listings.
 - **Size limits are applied when the queue is built, not while listing.**
   Every eligible archive is discovered and stored regardless of size, so
   changing `min_archive_size` or `max_archive_size` no longer needs a new
