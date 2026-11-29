@@ -1787,11 +1787,21 @@ async function runEngineBody(): Promise<void> {
             );
             await markRunTouch(Number(row.id), runRowId);
             fail(
-              `extract failed: ${rel}`,
+              `extract failed: ${rel}${
+                ex.extractResult?.kind === "stopped"
+                  ? ` [stopped after ${ex.extractResult.files} files]`
+                  : ""
+              }`,
               `$ ${ex.command}\n${ex.tail.join("\n")}`.trim(),
             );
           }
         } else {
+          if (
+            ex.extractResult?.kind === "extracted" ||
+            ex.extractResult?.kind === "would-extract"
+          ) {
+            logger.info(`extracted ${ex.extractResult.files} files: ${rel}`);
+          }
           // Post-extraction inspection for rclonex-handled formats and for
           // "rest of the group" archives deferred by the per-directory rule:
           // the archive itself cannot be cheaply listed (rclonex), or was

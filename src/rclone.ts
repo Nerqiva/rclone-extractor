@@ -142,11 +142,17 @@ function spawnBinary(
   }
 }
 
+export type ExtractResult =
+  | { kind: "extracted"; files: number }
+  | { kind: "would-extract"; files: number }
+  | { kind: "stopped"; files: number };
+
 export type Outcome = {
   code: number;
   tail: string[];
   stderr: string;
   command: string;
+  extractResult?: ExtractResult;
 };
 
 export type ListOutcome = Outcome & {
@@ -216,6 +222,28 @@ export function parseStatsLine(line: string): ExtractStats | null {
     speedBytesPerSec: sizeToBytes(m[6], m[7]),
     etaText: eta,
   };
+}
+
+/**
+ * Parse one rclonex extraction result line, with or without the CLI's
+ * date/level prefix and archive subject. Returns null for unrelated lines.
+ */
+export function parseExtractResultLine(line: string): ExtractResult | null {
+  const message = line
+    .replace(
+      /^\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(?:NOTICE|INFO|WARNING)\s*:\s*/,
+      "",
+    )
+    .trim();
+  const m = /^(?:.*?:\s*)?(Extracted|Would extract|Extraction stopped after)\s+(\d+)\s+files$/i.exec(
+    message,
+  );
+  if (!m) return null;
+  const files = Number(m[2]);
+  const verb = m[1].toLowerCase();
+  if (verb === "extracted") return { kind: "extracted", files };
+  if (verb === "would extract") return { kind: "would-extract", files };
+  return { kind: "stopped", files };
 }
 
 export type RcloneRef = {
@@ -939,6 +967,7 @@ export class Rclone {
       );
     };
     const tailLines: string[] = [];
+    let extractResult: ExtractResult | undefined;
     const handleLine = (raw: string) => {
       const line = raw.replace(/\r$/, "");
       const stats = parseStatsLine(line);
@@ -946,6 +975,8 @@ export class Rclone {
         onStats?.(stats);
         return; // per-second stats lines are not logged
       }
+      const result = parseExtractResultLine(line);
+      if (result) extractResult = result; // last match wins; raw line is still logged
       if (line.length > 0) {
         tailLines.push(line);
         if (tailLines.length > 40) tailLines.shift();
@@ -1014,6 +1045,7 @@ export class Rclone {
       tail: tailLines,
       stderr: tailLines.slice(-20).join("\n"),
       command,
+      extractResult,
     };
   }
 
