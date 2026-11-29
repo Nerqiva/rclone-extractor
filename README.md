@@ -994,7 +994,8 @@ On the Configuration page:
 - **Export JSON** downloads `settings`, `archives`, `runs`, and
   `log_lines` (the most recent 50,000 rows; the export notes
   `log_lines_truncated` when capped). Text log downloads also take the most
-  recent 50,000 lines and add a visible truncation marker. Secrets
+  recent 50,000 lines and report truncation with an `X-Log-Truncated` response
+  header; the downloaded file stays raw. Secrets
   (`rclone.conf`, `database_url`) are included only if
   you tick *include secrets*; they are re-encrypted with the current key on
   import. A legacy `password` setting in an old export is ignored on import;

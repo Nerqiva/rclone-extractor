@@ -81,21 +81,23 @@ test("a short log is not reported as truncated", async () => {
   expect(result.lines[0]).toContain("tiny");
 });
 
-test("the text download carries the newest lines and a truncation notice", async () => {
+test("the text download carries the newest lines and a truncation header", async () => {
   const res = await api.request(`/download/run/${runId}?kind=main`);
   expect(res.status).toBe(200);
   const body = await res.text();
-  expect(body).toContain("truncated");
+  expect(res.headers.get("X-Log-Truncated")).toBe("1");
+  expect(body).not.toContain("truncated");
   expect(body).toContain(`line-${total - 1}`);
   expect(body.split("\n").some((l) => l.endsWith("line-0"))).toBe(false);
 });
 
-test("the combined download marks its truncated section", async () => {
+test("the combined download reports truncation in a header", async () => {
   const res = await api.request(`/download/run/${runId}/all`);
   expect(res.status).toBe(200);
   const body = await res.text();
   expect(body).toContain(`===== RUN #${runId} — run log =====`);
-  expect(body).toContain("truncated");
+  expect(res.headers.get("X-Log-Truncated")).toBe("1");
+  expect(body).not.toContain("truncated");
   expect(body).toContain(`line-${total - 1}`);
 });
 

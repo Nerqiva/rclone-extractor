@@ -244,7 +244,8 @@ async function prepareImportSettings(
     if (key === "password") continue; // legacy; login uses APP_PASSWORD only
     if (!IMPORTABLE_SETTING_KEYS.has(key)) continue;
     if (typeof value !== "string") return `invalid setting ${key}: expected a string`;
-    if (CONTROL_CHARS.test(value)) {
+    // rclone.conf contains newlines by design; secret keys are exempt here.
+    if (!SECRET_KEYS.has(key) && CONTROL_CHARS.test(value)) {
       return `invalid setting ${key}: control characters are not allowed`;
     }
     out.push({ key, value });

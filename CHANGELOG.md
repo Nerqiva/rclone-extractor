@@ -76,8 +76,8 @@ to `main`.
 - **Reuse validity now tracks only `scan_root`.** Reuse no longer depends on a
   fingerprint of every setting, so sort, limits and queue size can change
   without forcing a new remote scan. Failed, stopped and user-skipped listings
-  leave the last complete snapshot intact, and an upgraded database with no
-  stored snapshot falls back to a fresh scan.
+  clear the snapshot so the next run scans the remote again, and an upgraded
+  database with no stored snapshot falls back to a fresh scan.
 - **RcloneX buffer help text now matches the extraction engine.** The setting is described as a ranged read cache for remote archives. Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. Native 7z and RAR memory comes from the archive dictionary. No behavior changed.
 - **Duplicate CSS overrides were consolidated.** Focus rings use the later 3px offset, stage badges share one purple token at 0.16 alpha, and the confirm modal keeps its 200 z-index. The old early rules and trailing overrides are gone.
 - **One poll registry drives queue, downloads, log and errors.** Opening a live view runs its first poll once instead of also allowing an immediate duplicate tick from the timer.
@@ -184,7 +184,19 @@ to `main`.
   `tests/asset.test.ts`.
 
 ### Fixed
-- **The Skipping… pill is centered in the job card footer.** It no longer sits
+- **Skip archive now halts the current extraction.** Killing rclonex could leave
+  its output pipes open through a background child, so the engine waited for
+  that child before applying the skip. Killed commands now close their output
+  streams and the archive is re-queued within seconds.
+  `tests/skip-inflight.test.ts` covers it.
+- **The accepted Skip archive state uses an app-style button.** The job card
+  now shows a disabled **Skipping…** button with the standard spinner instead of
+  a warning pill.
+- **Two Start clicks no longer launch two runs.** A second Start and a Stop
+  during **Starting…** are now honoured instead of ignored.
+- **A failed skip click keeps the progress panel.** The error fragment now
+  targets the same panel as the job-card button.
+- **The Skipping… button is centered in the job card footer.** It no longer sits
   higher than the neighbouring Log view button.
 - **Skip archive is now covered through the real route.** A test posts
   `/run/skip` during an in-flight extraction and asserts the process is killed
@@ -195,9 +207,10 @@ to `main`.
   stretching to the choice notes. Info icons sit at superscript height beside
   labels again; `inline-flex` had made `vertical-align: super` ineffective.
 - **Skip controls stay skipped in the UI.** Skip listing and Skip inspection
-  now render a skipping note, and Skip archive marks its job card **Skipping…**
-  in the progress panel. Skip inspection posts the inspected archive's id, so
-  it works when another job is active. A poll can no longer restore the button
+  now render a skipping note, and Skip archive marks its job card with a
+  disabled **Skipping…** button in the progress panel. Skip inspection posts
+  the inspected archive's id, so it works when another job is active. A poll
+  can no longer restore the button
   after a skip.
   `tests/skip-behavior.test.ts` and `tests/buttons-archive.test.ts` cover it.
 - **Start answers with a starting state.** The old response showed the idle
@@ -224,20 +237,22 @@ to `main`.
   queue. A rollback now drops only the transaction's own changes, and no write
   blocks the event loop on a busy timeout. `tests/sqlite-tx.test.ts` covers it.
 - **Backup import validates settings before writing.** Unknown keys are ignored,
-  non-string values and control characters are rejected with a 400, and extra
-  flags are checked like the config form before any database write.
+  non-string values and control characters are rejected with a 400, encrypted
+  secrets such as `rclone.conf` may span multiple lines, and extra flags are
+  checked like the config form before any database write.
   `tests/import-settings.test.ts` covers it.
 - **Stop controls and status text agree.** The in-flight note now says **Hard
   stop**, matching the modal, and the modal explains what Soft stop and Hard
   stop each do. Skip and Delete buttons have human-readable accessible names,
   configuration fields use their visible labels instead of raw setting keys,
-  the stop-modal focus ring stays visible, truncated logs show an explicit
-  "older lines omitted" row, and "Copy all errors" includes the failure stage.
+  the stop-modal focus ring stays visible, text log downloads report truncation
+  through the `X-Log-Truncated` header, and "Copy all errors" includes the
+  failure stage.
   `tests/controls.test.ts` covers the modal text.
 - **Setup and CI documentation matches the code.** The README now says to
   install rclone/rclonex and use `bun test --isolate`, and lists `PG_POOL_MAX`,
   `COOKIE_SECURE` and `TRUST_PROXY`. `.env.example` leaves the binary paths
-  empty so the Docker image refreshes them, the image uses `TZ=UTC`, CI pins
+  empty so the Docker image refreshes them, the image sets `TZ=Asia/Omsk`, CI pins
   TypeScript via `bun run typecheck`, and tag pushes build the tagged version
   instead of recomputing a CalVer alpha.
 - **A failed source check no longer deletes the wrong archive on Restore.**
@@ -278,9 +293,10 @@ to `main`.
   guards both paths.
 - **Log downloads and exports take the newest lines.** Text downloads used to
   return the oldest 50,000 lines with no marker. They now take the newest
-  50,000, reverse them, and show a truncation notice; JSON exports keep
-  `log_lines_truncated`. Boot prunes old rows to 100,000 with a 5,000-row
-  batch, skipping active runs. Archive fragments default to 300 lines and cap
+  50,000, reverse them, and report truncation with an `X-Log-Truncated` header
+  while leaving the file raw; JSON exports keep `log_lines_truncated`. Boot
+  prunes old rows to 100,000 with a 5,000-row batch, skipping active runs.
+  Archive fragments default to 300 lines and cap
   at 2,000. `tests/log-limit.test.ts` and `tests/log-retention.test.ts` cover it.
 - **List caps and missing runs are visible.** The Archives, Errors and
   Password tabs say when they hit their 500, 500 and 200 row caps, and

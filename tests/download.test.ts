@@ -72,6 +72,35 @@ beforeAll(async () => {
   actions = (await import("../src/routes/actions")).actions;
 });
 
+let capLimit: number;
+let cappedRunId: number;
+let cappedArchiveId: number;
+
+beforeAll(async () => {
+  capLimit = (await import("../src/log")).LOG_EXPORT_LIMIT;
+  const ts = new Date().toISOString();
+  cappedRunId = await store.insertReturningId(
+    "INSERT INTO runs(started_at, total) VALUES(?, 0)",
+    [ts],
+  );
+  cappedArchiveId = await store.insertReturningId(
+    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at, last_run_id) VALUES(?, 1, 'done', NULL, ?, ?, ?)",
+    ["cap/capped.zip", ts, ts, cappedRunId],
+  );
+  await store.transaction(async (tx) => {
+    for (let i = 0; i < capLimit + 2; i++) {
+      await tx.run(
+        "INSERT INTO log_lines(scope, ref_id, kind, ts, level, line) VALUES('run', ?, 'main', ?, NULL, ?)",
+        [cappedRunId, ts, `cap-line-${i}`],
+      );
+      await tx.run(
+        "INSERT INTO log_lines(scope, ref_id, kind, ts, level, line) VALUES('archive', ?, 'extract', ?, NULL, ?)",
+        [cappedArchiveId, ts, `arch-cap-line-${i}`],
+      );
+    }
+  });
+}, 30_000);
+
 afterEach(() => {
   rmSync(join(mockDir, "stat_fail"), { force: true });
   rmSync(join(mockDir, "slow"), { force: true });
@@ -221,4 +250,54 @@ test("delete is refused while that archive streams a download", async () => {
   } finally {
     unregister();
   }
+});
+
+test("run log download keeps only raw lines and flags the cap in a header", async () => {
+  const res = await pages.request(`/download/run/${cappedRunId}?kind=main`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("X-Log-Truncated")).toBe("1");
+  const body = await res.text();
+  expect(body).not.toContain("[log truncated:");
+  expect(body).not.toContain("older lines omitted");
+  const lines = body.trimEnd().split("\n");
+  expect(lines.length).toBe(capLimit);
+  expect(lines[0].endsWith("cap-line-2")).toBe(true);
+  expect(lines[lines.length - 1].endsWith(`cap-line-${capLimit + 1}`)).toBe(true);
+  expect(lines.some((l) => l.endsWith("cap-line-0"))).toBe(false);
+});
+
+test("archive log download keeps only raw lines and flags the cap in a header", async () => {
+  const res = await pages.request(`/download/archive/${cappedArchiveId}`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("X-Log-Truncated")).toBe("1");
+  const body = await res.text();
+  expect(body).not.toContain("[log truncated:");
+  expect(body).not.toContain("older lines omitted");
+  const lines = body.trimEnd().split("\n");
+  expect(lines.length).toBe(capLimit);
+  expect(lines[0].endsWith("arch-cap-line-2")).toBe(true);
+  expect(lines.some((l) => l.endsWith("arch-cap-line-0"))).toBe(false);
+});
+
+test("combined download flags a capped section without app-written text", async () => {
+  const res = await pages.request(`/download/run/${cappedRunId}/all`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("X-Log-Truncated")).toBe("1");
+  const body = await res.text();
+  expect(body).not.toContain("[log truncated:");
+  expect(body).not.toContain("older lines omitted");
+  expect(body).toContain(`===== RUN #${cappedRunId} — run log =====`);
+  expect(body).toContain(`cap-line-${capLimit + 1}`);
+});
+
+test("a log under the cap downloads with no truncation header", async () => {
+  const id = await insertArchive("small-log.bin");
+  await store.run(
+    "INSERT INTO log_lines(scope, ref_id, kind, ts, level, line) VALUES('archive', ?, 'extract', ?, NULL, 'small')",
+    [id, new Date().toISOString()],
+  );
+  const res = await pages.request(`/download/archive/${id}`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("X-Log-Truncated")).toBeNull();
+  expect(await res.text()).toContain("small");
 });

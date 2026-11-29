@@ -41,9 +41,6 @@ function noStore(c: { header: (name: string, value: string) => void }): void {
   c.header("Cache-Control", "no-store");
 }
 
-const TRUNC_NOTICE =
-  `[log truncated: only the most recent ${LOG_EXPORT_LIMIT} lines are included; older lines omitted]`;
-
 logsapi.get("/logs/fragment", async (c) => {
   noStore(c);
 
@@ -115,10 +112,11 @@ logsapi.get("/download/run/:id", async (c) => {
   const { lines, truncated } = await readAllExport({ scope: "run", refId: id, kind });
   if (lines.length === 0) return c.text("not found", 404);
   const suffix = kind === "errors" ? "-errors" : "";
-  return new Response(lines.join("\n") + "\n" + (truncated ? `${TRUNC_NOTICE}\n` : ""), {
+  return new Response(lines.join("\n") + "\n", {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Content-Disposition": `attachment; filename="run-${id}${suffix}.log"`,
+      ...(truncated ? { "X-Log-Truncated": "1" } : {}),
     },
   });
 });
@@ -146,30 +144,31 @@ logsapi.get("/download/run/:id/all", async (c) => {
   if (!run) return c.text("not found", 404);
 
   const sep = (label: string) => `===== ${label} =====`;
-  const section = (label: string, lines: string[], truncated: boolean): string =>
-    [
-      sep(label),
-      ...(lines.length > 0 ? lines : ["(no log lines recorded)"]),
-      ...(truncated ? [TRUNC_NOTICE] : []),
-    ].join("\n");
+  const section = (label: string, lines: string[]): string =>
+    [sep(label), ...(lines.length > 0 ? lines : ["(no log lines recorded)"])].join("\n");
   const sections: string[] = [];
+  let anyTruncated = false;
   const main = await readAllExport({ scope: "run", refId: id, kind: "main" });
   if (main.lines.length > 0) {
-    sections.push(section(`RUN #${id} — run log`, main.lines, main.truncated));
+    sections.push(section(`RUN #${id} — run log`, main.lines));
+    anyTruncated ||= main.truncated;
   }
   const errors = await readAllExport({ scope: "run", refId: id, kind: "errors" });
   if (errors.lines.length > 0) {
-    sections.push(section(`RUN #${id} — errors`, errors.lines, errors.truncated));
+    sections.push(section(`RUN #${id} — errors`, errors.lines));
+    anyTruncated ||= errors.truncated;
   }
   for (const a of await readArchiveLogRows(id)) {
     const extract = await readAllExport({ scope: "archive", refId: Number(a.id), kind: "extract" });
-    sections.push(section(`ARCHIVE #${a.id} — ${a.path}`, extract.lines, extract.truncated));
+    sections.push(section(`ARCHIVE #${a.id} — ${a.path}`, extract.lines));
+    anyTruncated ||= extract.truncated;
   }
   if (sections.length === 0) return c.text("not found", 404);
   return new Response(sections.join("\n\n") + "\n", {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Content-Disposition": `attachment; filename="run-${id}-all.log"`,
+      ...(anyTruncated ? { "X-Log-Truncated": "1" } : {}),
     },
   });
 });
@@ -224,10 +223,11 @@ logsapi.get("/download/archive/:id", async (c) => {
   const kind = "extract" as const;
   const { lines, truncated } = await readAllExport({ scope: "archive", refId: id, kind });
   if (lines.length === 0) return c.text("not found", 404);
-  return new Response(lines.join("\n") + "\n" + (truncated ? `${TRUNC_NOTICE}\n` : ""), {
+  return new Response(lines.join("\n") + "\n", {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Content-Disposition": `attachment; filename="archive-${id}-${kind}.log"`,
+      ...(truncated ? { "X-Log-Truncated": "1" } : {}),
     },
   });
 });

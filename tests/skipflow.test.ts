@@ -41,6 +41,7 @@ if [ "$1" = "lsf" ]; then
   case "$*" in
     *--recursive*)
       if [ "$RCLONE_STUB_BLOCK" = "lsf" ]; then exec sleep 3600; fi
+      if [ "$RCLONE_STUB_LIST_FAIL" = "1" ]; then echo "listing broke" >&2; exit 3; fi
       echo "./victim.zip;100000"; exit 0 ;;
     *) exit 0 ;;
   esac
@@ -91,6 +92,7 @@ beforeEach(async () => {
   engine.engineState.skipped = 0;
   engine.engineState.total = 0;
   process.env.RCLONE_STUB_BLOCK = "";
+  delete process.env.RCLONE_STUB_LIST_FAIL;
   delete process.env.RCLONE_TRASH_GATE;
   rmSync(`${base}/trash-gate`, { force: true });
 });
@@ -115,6 +117,33 @@ test("skip listing stops the scan early and continues with the stored queue", as
     await db!.store.get1("SELECT id FROM archives WHERE path='victim.zip'"),
   ).toBeNull();
   expect(engine.engineState.skipListing).toBe(false);
+});
+
+test("a skipped listing invalidates an otherwise reusable scan snapshot", async () => {
+  await setSetting("scan_cache_state", "complete");
+  await setSetting("scan_cache_key", "/stale/root");
+  await setSetting("scan_listing_ready", "1");
+  process.env.RCLONE_STUB_BLOCK = "lsf";
+  const done = engine.runEngine();
+  expect(await waitFor(() => engine.engineState.stage === "listing")).toBe(true);
+  expect(engine.requestSkipListing()).toBe(true);
+  await done;
+
+  expect(await db!.getSetting("scan_cache_key", "")).toBe("");
+  expect(await db!.getSetting("scan_cache_state", "")).toBe("incomplete");
+  expect(await db!.getSetting("scan_listing_ready", "")).toBe("0");
+});
+
+test("a failed listing invalidates an otherwise reusable scan snapshot", async () => {
+  await setSetting("scan_cache_state", "complete");
+  await setSetting("scan_cache_key", "/stale/root");
+  await setSetting("scan_listing_ready", "1");
+  process.env.RCLONE_STUB_LIST_FAIL = "1";
+  await engine.runEngine();
+
+  expect(await db!.getSetting("scan_cache_key", "")).toBe("");
+  expect(await db!.getSetting("scan_cache_state", "")).toBe("incomplete");
+  expect(await db!.getSetting("scan_listing_ready", "")).toBe("0");
 });
 
 test("skip inspection bypasses the inspection and extracts the archive", async () => {

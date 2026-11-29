@@ -166,3 +166,21 @@ test("export does not claim truncation for a small log set", async () => {
   const backup = await exportBackup();
   expect(backup.log_lines_truncated).toBe(false);
 });
+
+test("a secret-bearing backup restores a multi-line rclone_conf unchanged", async () => {
+  const conf = "[remote]\ntype = s3";
+  const backup = {
+    version: 1,
+    exported_at: new Date().toISOString(),
+    settings: { rclone_conf: conf },
+    archives: [],
+    runs: [],
+    log_lines: [],
+  };
+  const form = new FormData();
+  form.append("archive", new File([JSON.stringify(backup)], "backup.json", { type: "application/json" }));
+  const res = await jsonRequest("/import", form);
+  const body = (await res.json()) as { ok: boolean; message?: string };
+  expect(body.ok).toBe(true);
+  expect(await db.getSetting("rclone_conf")).toBe(conf);
+});

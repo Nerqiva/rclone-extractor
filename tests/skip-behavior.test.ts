@@ -65,12 +65,16 @@ function activeJob(id: number, phase = "Extracting") {
   };
 }
 
-async function postSkip(fields: Record<string, string>): Promise<Response> {
+async function postForm(path: string, fields: Record<string, string>): Promise<Response> {
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.set(key, value);
-  const res = await app.request("/run/skip", { method: "POST", body: form });
+  const res = await app.request(path, { method: "POST", body: form });
   expect(res.status).toBe(200);
   return res;
+}
+
+async function postSkip(fields: Record<string, string>): Promise<Response> {
+  return postForm("/run/skip", fields);
 }
 
 test("a listing skip response replaces the button with a skipping state", async () => {
@@ -113,7 +117,9 @@ test("a skip archive response marks that job as skipping in the progress panel",
   expect(job.skipArchive).toBe(true);
   expect(res.headers.get("HX-Trigger")).toContain("Archive skipped");
   expect(html).toContain("archive1.zip");
-  expect(html).toContain("Skipping");
+  expect(html).toContain(
+    'class="btn small ghost is-loading" type="button" disabled aria-busy="true" aria-label="Skipping archive1.zip"><span class="spinner" aria-hidden="true"></span>Skipping…</button>',
+  );
   expect(html).not.toContain(">Skip archive</button>");
 });
 
@@ -150,6 +156,54 @@ test("other active jobs keep their Skip archive button", async () => {
 
   expect(html).toContain("archive2.zip");
   expect(html).toContain('hx-vals=\'{"target":"archive","id":"2"}\'');
+});
+
+test("a second Start while starting is refused instead of starting twice", async () => {
+  const first = await postForm("/run/start", {});
+  expect(first.headers.get("HX-Trigger")).toContain("Task started");
+  expect(engineState.starting).toBe(true);
+
+  const second = await postForm("/run/start", {});
+  expect(second.headers.get("HX-Trigger")).toContain("already running");
+  expect(await second.text()).toContain("Starting…");
+});
+
+test("two Start POSTs sent together only report one start", async () => {
+  const [first, second] = await Promise.all([
+    postForm("/run/start", {}),
+    postForm("/run/start", {}),
+  ]);
+  const messages = [first, second].map((res) => res.headers.get("HX-Trigger") ?? "");
+  expect(messages.filter((m) => m.includes("Task started"))).toHaveLength(1);
+  expect(messages.filter((m) => m.includes("already running"))).toHaveLength(1);
+});
+
+test("a soft stop during Starting is accepted", async () => {
+  engineState.starting = true;
+  const res = await postForm("/run/stop", { mode: "soft" });
+  expect(res.headers.get("HX-Trigger")).toContain("Stop requested");
+  expect(engineState.stopRequested).toBe(true);
+  expect(await res.text()).toContain("Starting…");
+});
+
+test("a hard stop during Starting is accepted", async () => {
+  engineState.starting = true;
+  const res = await postForm("/run/stop", { mode: "hard" });
+  expect(res.headers.get("HX-Trigger")).toContain("Stopping immediately");
+  expect(engineState.forceStop).toBe(true);
+});
+
+test("a failed archive skip returns the progress panel, not a controls fragment", async () => {
+  engineState.running = true;
+  engineState.runId = 1;
+  engineState.stage = "extracting";
+  engineState.activity = "Extracting";
+
+  const res = await postSkip({ target: "archive", id: "999" });
+  const html = await res.text();
+  expect(res.headers.get("HX-Trigger")).toContain("Nothing to skip");
+  expect(html).toContain('class="progress-panel');
+  expect(html).not.toContain('id="controls"');
 });
 
 test("Start answers with a starting state, then the controls poll shows running controls", async () => {

@@ -256,7 +256,7 @@ function jobCards(jobs: JobView[]): string {
     const skip =
       withSkip && job.status === "active" && job.phase !== "Moving to trash"
         ? job.skipping
-          ? `<span class="pill warn skip-pill">Skipping…</span>`
+          ? `<button class="btn small ghost is-loading" type="button" disabled aria-busy="true" aria-label="Skipping ${esc(job.name)}"><span class="spinner" aria-hidden="true"></span>Skipping…</button>`
           : `<button class="btn small ghost" aria-label="Skip ${esc(job.name)}" hx-post="/run/skip" hx-vals='{"target":"archive","id":"${job.id}"}' hx-target="#dashboard-panel" hx-swap="morphdom" hx-sync="closest #dashboard-panel:replace">Skip archive</button>`
         : "";
     const logToggle = logToggleButton(String(job.id), `job-log-${job.id}`, true, job.name);

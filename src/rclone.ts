@@ -231,6 +231,26 @@ const SENSITIVE_FLAG = /(pass|secret|token|credential|api[-_]?key|access[-_]?key
 const activeProcs = new Set<Bun.Subprocess>();
 const downloadProcs = new Set<Bun.Subprocess>();
 const procsByOwner = new Map<number, Set<Bun.Subprocess>>();
+// Output pumps hold explicit readers; killing the direct child is not enough
+// when a grandchild inherited the pipes. Cancel the readers as well so a
+// transfer stops waiting on output that will never end. The pump can outlive
+// the direct child, so this registry is independent of the proc registries.
+type StreamCancels = { owner: number | undefined; cancels: Set<() => void> };
+const streamCancelers = new Map<Bun.Subprocess, StreamCancels>();
+
+function registerStreamCanceler(
+  proc: Bun.Subprocess,
+  owner: number | undefined,
+  cancel: () => void,
+): () => void {
+  let stream = streamCancelers.get(proc);
+  if (!stream) streamCancelers.set(proc, (stream = { owner, cancels: new Set() }));
+  stream.cancels.add(cancel);
+  return () => {
+    stream.cancels.delete(cancel);
+    if (stream.cancels.size === 0) streamCancelers.delete(proc);
+  };
+}
 
 function killProc(proc: Bun.Subprocess, signal?: "SIGKILL"): void {
   try {
@@ -247,8 +267,14 @@ function killProc(proc: Bun.Subprocess, signal?: "SIGKILL"): void {
  */
 export function killActiveProcs(owner?: number): void {
   const procs = owner === undefined ? activeProcs : procsByOwner.get(owner);
-  if (!procs) return;
-  for (const proc of procs) killProc(proc, "SIGKILL");
+  if (procs) for (const proc of procs) killProc(proc, "SIGKILL");
+  // A pump may still be blocked after its direct child exits, when a
+  // grandchild holds the inherited pipes. Cancel those readers too.
+  for (const [proc, stream] of streamCancelers) {
+    if (owner !== undefined && stream.owner !== owner) continue;
+    for (const cancel of [...stream.cancels]) cancel();
+    if (owner === undefined) killProc(proc, "SIGKILL");
+  }
 }
 
 export function redactArgs(args: string[]): string[] {
@@ -884,11 +910,12 @@ export class Rclone {
   ): Promise<Outcome> {
     const full = [...this.confArgs(), ...args, ...extra];
     const command = this.announce(full);
+    const owner = this.procOwner ?? undefined;
 
     const proc = spawnBinary(this.bin, full, {
       stdout: "pipe",
       stderr: "pipe",
-      owner: this.procOwner ?? undefined,
+      owner,
       env,
     });
     // Output is streamed to the archive log in bounded batches instead of
@@ -928,19 +955,44 @@ export class Rclone {
       stream: ReadableStream<Uint8Array> | null,
     ): Promise<void> => {
       if (!stream) return;
+      const reader = stream.getReader();
+      let cancelled = false;
+      const unregister = registerStreamCanceler(proc, owner, () => {
+        cancelled = true;
+        try {
+          void reader.cancel().catch(() => {});
+        } catch {
+          // already closed
+        }
+      });
       const decoder = new TextDecoder();
       let buffer = "";
-      for await (const chunk of stream as unknown as ReadableStream<Uint8Array>) {
-        buffer += decoder.decode(chunk, { stream: true });
-        let idx = buffer.indexOf("\n");
-        while (idx !== -1) {
-          handleLine(buffer.slice(0, idx));
-          buffer = buffer.slice(idx + 1);
-          idx = buffer.indexOf("\n");
+      try {
+        while (true) {
+          let chunk: Uint8Array;
+          try {
+            const read = await reader.read();
+            if (read.done) break;
+            chunk = read.value;
+          } catch (e) {
+            // A cancelled reader may reject its pending read instead of
+            // resolving it with done. Either way the pump is finished.
+            if (cancelled) break;
+            throw e;
+          }
+          buffer += decoder.decode(chunk, { stream: true });
+          let idx = buffer.indexOf("\n");
+          while (idx !== -1) {
+            handleLine(buffer.slice(0, idx));
+            buffer = buffer.slice(idx + 1);
+            idx = buffer.indexOf("\n");
+          }
         }
+        buffer += decoder.decode();
+        if (buffer) handleLine(buffer);
+      } finally {
+        unregister();
       }
-      buffer += decoder.decode();
-      if (buffer) handleLine(buffer);
     };
     await Promise.all([pump(proc.stdout ?? null), pump(proc.stderr ?? null)]);
     flush(true);

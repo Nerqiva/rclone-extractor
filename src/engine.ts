@@ -287,13 +287,13 @@ function requestCancel(): void {
 
 // Soft stop: finish the current archive, then stop.
 export function stopEngine(): void {
-  if (!engineState.running) return;
+  if (!engineState.running && !engineState.starting) return;
   requestCancel();
 }
 
 /** Hard stop: kill the in-flight rclone process immediately. */
 export function forceStopEngine(): void {
-  if (!engineState.running) return;
+  if (!engineState.running && !engineState.starting) return;
   requestCancel();
   engineState.forceStop = true;
   discardDeferredPasswordMoves("hard stop");
@@ -783,10 +783,20 @@ export async function finalizeCurrentRun(reason: string): Promise<number> {
 }
 
 export async function runEngine(): Promise<void> {
-  if (engineState.running) return;
+  if (engineState.running || engineState.starting) return;
   // Set before the first await so the Start response already shows a starting
   // state; cleared when the guarded region reaches `running` or on failure.
   engineState.starting = true;
+  try {
+    await runEngineBody();
+  } catch (e) {
+    // A throw in preflight skips the guarded region's finally.
+    engineState.starting = false;
+    throw e;
+  }
+}
+
+async function runEngineBody(): Promise<void> {
   engineState.lastError = "";
   engineState.runId = 0;
   engineState.currentCommand = "";
@@ -1226,20 +1236,27 @@ export async function runEngine(): Promise<void> {
         `listing ignored ${ignoredTooSmall} archive(s) below min_archive_size`,
       );
     }
+    // A snapshot captured by an incomplete listing must not be reused: the
+    // root-only key would otherwise make a partial scan look complete.
+    const invalidateScanCache = async () => {
+      await setSetting("scan_cache_key", "");
+      await setSetting("scan_cache_state", "incomplete");
+      await setSetting("scan_listing_ready", "0");
+    };
     if (!listed) {
       if (engineState.skipListing) {
         engineState.skipListing = false;
         logger.info("listing skipped by user");
+        if (skipListingAtStart) await invalidateScanCache();
       } else {
         logger.info("reused stored listing; listing skipped");
       }
     } else {
-      // Skipped, failed and stopped scans keep the last complete snapshot.
-      // It stays available for reuse when the scan root is unchanged.
       const skipConsumed = engineState.skipListing;
       if (skipConsumed) {
         engineState.skipListing = false;
         logger.info("listing skipped by user");
+        await invalidateScanCache();
       }
       if (!skipConsumed && listed.streamError) {
         const cancelRequested =
@@ -1247,6 +1264,7 @@ export async function runEngine(): Promise<void> {
           engineState.stopRequested ||
           (await getSetting("cancel", "0")) === "1";
         // A force-stopped listing is an intentional stop, not a failure.
+        await invalidateScanCache();
         if (!cancelRequested) {
           const msg = "listing stream failed";
           errorKind = "listing_failed";
@@ -1258,6 +1276,7 @@ export async function runEngine(): Promise<void> {
         }
         logger.info("listing stopped by user");
       } else if (!skipConsumed && listed.stopped) {
+        await invalidateScanCache();
         logger.info("listing stopped early (queue limit or cancel)");
       } else if (!skipConsumed && listed.code !== 0) {
         // A hard stop kills the listing process; a non-zero exit then means
@@ -1267,8 +1286,10 @@ export async function runEngine(): Promise<void> {
           engineState.stopRequested ||
           (await getSetting("cancel", "0")) === "1";
         if (cancelRequested) {
+          await invalidateScanCache();
           logger.info("listing stopped by user");
         } else {
+          await invalidateScanCache();
           const msg = `listing failed (exit ${listed.code})`;
           errorKind = "listing_failed";
           fail(msg, `$ ${listed.command}\n${listed.stderr}`.trim());

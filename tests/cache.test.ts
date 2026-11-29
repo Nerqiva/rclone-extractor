@@ -76,6 +76,7 @@ if [ "$1" = "lsf" ]; then
     *--recursive*)
       echo called >> "${lsfMarker}"
       if [ "\${RCLONE_FAIL_LIST:-0}" = "1" ]; then exit 7; fi
+      if [ "\${RCLONE_HANG_LIST:-0}" = "1" ]; then sleep 1 & wait; fi
       echo "./rescan.zip;100000"
       exit 0 ;;
     *) exit 0 ;;
@@ -186,7 +187,9 @@ test("reuse keeps the completion status of already processed archives", async ()
   expect(await updatedAt("rebuild.zip")).toBe(before);
 });
 
-test("a failed listing leaves the last complete snapshot usable", async () => {
+// A failed scan is not cache-worthy: the operator wants the next run to scan
+// fresh instead of reusing a snapshot an incomplete listing left behind.
+test("a failed listing invalidates the last complete snapshot", async () => {
   await setSetting("scan_root", scanRoot);
   await setSetting("reuse_scan", "0");
   await setSnapshot([["kept.zip", 100000]]);
@@ -201,5 +204,35 @@ test("a failed listing leaves the last complete snapshot usable", async () => {
 
   expect(marker()).toBe(true);
   expect(await snapshotPaths()).toEqual(["kept.zip"]);
-  expect(await db!.getSetting("scan_cache_state", "")).toBe("complete");
+  expect(await db!.getSetting("scan_cache_key", "")).toBe("");
+  expect(await db!.getSetting("scan_cache_state", "")).toBe("incomplete");
+  expect(await db!.getSetting("scan_listing_ready", "")).toBe("0");
 });
+
+test("a hard-stopped listing invalidates the last complete snapshot", async () => {
+  await setSetting("scan_root", scanRoot);
+  await setSetting("reuse_scan", "0");
+  await setSnapshot([["kept.zip", 100000]]);
+  await completeCache();
+
+  const engine = await import("../src/engine");
+  process.env.RCLONE_HANG_LIST = "1";
+  resetMarker();
+  const done = engine.runEngine();
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && !marker()) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(marker()).toBe(true);
+  engine.forceStopEngine();
+  const outcome = await Promise.race([
+    done.then(() => "done"),
+    new Promise((resolve) => setTimeout(() => resolve("timeout"), 5000)),
+  ]);
+  delete process.env.RCLONE_HANG_LIST;
+
+  expect(outcome).toBe("done");
+  expect(await db!.getSetting("scan_cache_key", "")).toBe("");
+  expect(await db!.getSetting("scan_cache_state", "")).toBe("incomplete");
+  expect(await db!.getSetting("scan_listing_ready", "")).toBe("0");
+}, 10000);

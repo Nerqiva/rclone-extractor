@@ -65,7 +65,9 @@ exit 0
     join(binDir, "rclonex"),
     `#!/bin/sh
 echo "rclonex $*" >> "${rclonexLog}"
-sleep 10
+# Parent exits at once; the grandchild keeps the inherited pipes open so a
+# cancelled engine has to unblock its output pumps to return promptly.
+(sleep 10) &
 exit 0
 `,
     { mode: 0o755 },
@@ -111,11 +113,13 @@ test("skipping an in-flight extraction halts it before promote and trash", async
   const form = new FormData();
   form.set("target", "archive");
   form.set("id", String(job!.id));
+  const postedAt = Date.now();
   const res = await app.request("/run/skip", { method: "POST", body: form });
   expect(res.status).toBe(200);
   expect(await res.text()).toContain("Skipping");
 
   await running;
+  expect(Date.now() - postedAt).toBeLessThan(3000);
 
   const row = await store.get1<{ status: string; error_kind: string | null }>(
     "SELECT status, error_kind FROM archives WHERE path='one.zip'",

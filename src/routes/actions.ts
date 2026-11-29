@@ -44,27 +44,36 @@ function parseSizeInput(raw: string, unit: string): number | null {
 
 export const actions = new Hono();
 
+let startClaimed = false;
+
 actions.post("/run/start", async (c) => {
-  if (!engineState.running) {
-    await store.run(
-      "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE status='failed'",
-      [new Date().toISOString()],
-    );
-    await setSetting("cancel", "0");
-    // Settle the rclone.conf working copy up front so a read-only DATA_DIR
-    // reports a read-only DATA_DIR in a toast on this response.
+  if (!engineState.running && !engineState.starting && !startClaimed) {
+    startClaimed = true;
     try {
-      await Rclone.fromSettings();
-    } catch (e) {
-      console.warn("rclone conf pre-sync failed:", String(e));
+      await store.run(
+        "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE status='failed'",
+        [new Date().toISOString()],
+      );
+      await setSetting("cancel", "0");
+      // Settle the rclone.conf working copy up front so a read-only DATA_DIR
+      // reports a read-only DATA_DIR in a toast on this response.
+      try {
+        await Rclone.fromSettings();
+      } catch (e) {
+        console.warn("rclone conf pre-sync failed:", String(e));
+      }
+      const confNotice = pendingRcloneConfNotice();
+      // runEngine never rejects (it handles errors internally); log defensively.
+      // It marks `starting` synchronously, so this response is not the idle
+      // Start form; the controls poll swaps in running controls once ready.
+      void runEngine().catch((e) => console.error("engine crashed:", String(e)));
+      if (confNotice) return c.html(controlsFragment(), 200, toastTriggerHeaders(confNotice, "err"));
+      return c.html(controlsFragment(), 200, toastTriggerHeaders("Task started."));
+    } finally {
+      // runEngine has already set `starting` by this point; the flag only
+      // covers the async preflight gap before that call.
+      startClaimed = false;
     }
-    const confNotice = pendingRcloneConfNotice();
-    // runEngine never rejects (it handles errors internally); log defensively.
-    // It marks `starting` synchronously, so this response is not the idle
-    // Start form; the controls poll swaps in running controls once ready.
-    void runEngine().catch((e) => console.error("engine crashed:", String(e)));
-    if (confNotice) return c.html(controlsFragment(), 200, toastTriggerHeaders(confNotice, "err"));
-    return c.html(controlsFragment(), 200, toastTriggerHeaders("Task started."));
   }
   return c.html(controlsFragment(), 200, toastTriggerHeaders("A task is already running.", "err"));
 });
@@ -72,7 +81,7 @@ actions.post("/run/start", async (c) => {
 actions.post("/run/stop", async (c) => {
   const form = await c.req.formData().catch(() => null);
   const mode = form ? String(form.get("mode") ?? "soft") : "soft";
-  if (!engineState.running) {
+  if (!engineState.running && !engineState.starting) {
     return c.html(controlsFragment());
   }
   if (mode === "hard") {
@@ -102,8 +111,11 @@ actions.post("/run/skip", async (c) => {
   else if (target === "inspection") ok = requestSkipInspection(archiveId);
   else if (target === "archive") ok = requestSkipArchive(archiveId);
   if (!ok) {
+    // The card lives in the progress panel; a failed skip must not swap a
+    // controls fragment into #dashboard-panel.
+    const fragment = target === "archive" ? await progressPanel() : controlsFragment();
     return c.html(
-      controlsFragment(),
+      fragment,
       200,
       toastTriggerHeaders("Nothing to skip right now.", "err"),
     );

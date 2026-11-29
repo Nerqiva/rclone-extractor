@@ -146,3 +146,23 @@ test("README documents no routes that no longer exist", async () => {
   expect(stale).toEqual([]);
 });
 
+function documentedTzDefault(): string | null {
+  const row = documentedSection("### Environment variables")
+    .split("\n")
+    .find((line) => /^\|\s*`TZ`\s*\|/.test(line));
+  const cell = row?.split("|")[2]?.trim() ?? null;
+  return cell?.replace(/^`|`$/g, "") ?? null;
+}
+
+test("the documented TZ default matches the Dockerfile ENV and config DEFAULT_TZ", () => {
+  const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
+  const config = readFileSync(join(ROOT, "src/config.ts"), "utf8");
+  const dockerTz = /\bTZ=([^\s#]+)/.exec(dockerfile)?.[1] ?? "";
+  const configTz = /const\s+DEFAULT_TZ\s*=\s*"([^"]+)"/.exec(config)?.[1] ?? "";
+
+  expect(dockerTz).toBeTruthy();
+  expect(configTz).toBeTruthy();
+  expect(dockerTz).toBe(configTz);
+  expect(documentedTzDefault()).toBe(configTz);
+});
+

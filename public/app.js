@@ -224,6 +224,7 @@
         sp.setAttribute("data-injected", "1");
         button.insertBefore(sp, button.firstChild);
       }
+      button.dataset.appBusy = "1";
       if (button.dataset.busySafety) window.clearTimeout(Number(button.dataset.busySafety));
       scheduleSafety(button);
       return;
@@ -232,6 +233,11 @@
       window.clearTimeout(Number(button.dataset.busySafety));
       delete button.dataset.busySafety;
     }
+    // A response can replace the busy state we injected with a server-rendered
+    // one. Clearing that state would undo the accepted action shown to users.
+    var injectedBusy = button.dataset.appBusy === "1";
+    delete button.dataset.appBusy;
+    if (!injectedBusy) return;
     if (!isAnchor) button.disabled = false;
     button.classList.remove("is-loading");
     button.removeAttribute("aria-busy");
