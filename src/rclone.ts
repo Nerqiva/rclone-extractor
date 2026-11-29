@@ -224,10 +224,6 @@ export function parseStatsLine(line: string): ExtractStats | null {
   };
 }
 
-/**
- * Parse one rclonex extraction result line, with or without the CLI's
- * date/level prefix and archive subject. Returns null for unrelated lines.
- */
 export function parseExtractResultLine(line: string): ExtractResult | null {
   const message = line
     .replace(
@@ -976,7 +972,7 @@ export class Rclone {
         return; // per-second stats lines are not logged
       }
       const result = parseExtractResultLine(line);
-      if (result) extractResult = result; // last match wins; raw line is still logged
+      if (result) extractResult = result;
       if (line.length > 0) {
         tailLines.push(line);
         if (tailLines.length > 40) tailLines.shift();

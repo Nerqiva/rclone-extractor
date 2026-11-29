@@ -11,11 +11,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/**
- * RcloneX result lines are observed through a real engine run with stub
- * binaries. The stub prints the configured raw lines, so tests assert run
- * diagnostics, archive status and the per-archive log the user can read.
- */
 let db: typeof import("../src/db");
 let runEngine: typeof import("../src/engine").runEngine;
 let engineState: typeof import("../src/engine").engineState;
