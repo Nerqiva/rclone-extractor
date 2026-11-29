@@ -4,6 +4,7 @@ import { getSetting, allSettings } from "./db";
 import { baseNameOf } from "./domain";
 import {
   isSupported,
+  isArchiveVolumePart,
   isSafeRel,
   parseTrashSubdir,
   archiveIncludePatterns,
@@ -321,12 +322,12 @@ function parseListLineRaw(
   return { rel, size: Number.isFinite(size) ? size : 0 };
 }
 
-/** Scan listing: same as raw, but drops anything that is not a supported archive. */
+/** Scan listing: keeps supported archives and companion volumes of a set. */
 function parseScanListLine(line: string): { rel: string; size: number } | null {
   const parsed = parseListLineRaw(line);
   if (!parsed) return null;
   const name = baseNameOf(parsed.rel);
-  if (!isSupported(name)) return null;
+  if (!isSupported(name) && !isArchiveVolumePart(name)) return null;
   return parsed;
 }
 
@@ -1161,31 +1162,43 @@ export class Rclone {
     return result;
   }
 
+  /**
+   * Move every path in `rels` to the trash subdir. Paths are moved one by one
+   * so each volume of a set keeps its own name; any failure fails the set.
+   */
   async trash(
-    rel: string,
+    rels: string[],
     subdir: string,
     ref: RcloneRef,
     onStats?: (stats: ExtractStats) => void,
   ): Promise<Outcome> {
-    assertSafeRel(rel);
     if (!parseTrashSubdir(subdir)) {
       throw new Error(`unsafe trash_subdir refused: ${JSON.stringify(subdir)}`);
     }
-    return this.streamTransfer(
-      [
-        "moveto",
-        `${this.root}/${rel}`,
-        `${this.root}/${subdir}/${rel}`,
-        "--stats",
-        "1s",
-        "--stats-one-line",
-        "--log-level",
-        "INFO",
-      ],
-      ref,
-      onStats,
-      this.extraArgs("moveto"),
-    );
+    const result: Outcome = { code: 0, tail: [], stderr: "", command: "" };
+    for (const rel of rels) {
+      assertSafeRel(rel);
+      const res = await this.streamTransfer(
+        [
+          "moveto",
+          `${this.root}/${rel}`,
+          `${this.root}/${subdir}/${rel}`,
+          "--stats",
+          "1s",
+          "--stats-one-line",
+          "--log-level",
+          "INFO",
+        ],
+        ref,
+        onStats,
+        this.extraArgs("moveto"),
+      );
+      if (res.code !== 0) result.code = res.code;
+      result.tail.push(...res.tail);
+      result.stderr += res.stderr;
+      result.command += `${result.command ? "\n" : ""}${res.command}`;
+    }
+    return result;
   }
 
   /**

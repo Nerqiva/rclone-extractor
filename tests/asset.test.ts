@@ -41,6 +41,7 @@ test("archive rows surface retry and cooldown from live job state", async () => 
     status: "extracting",
     error_kind: null,
     updated_at: new Date().toISOString(),
+    parts: "[]",
   };
   const live = (attempt: number, cooldownUntil: number) =>
     new Map([[7, { phase: "Extracting", status: "active", stats: null, attempt, cooldownUntil }]]);

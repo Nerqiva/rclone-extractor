@@ -75,6 +75,7 @@ function activeJob(id: number) {
     skipInspection: false,
     queueSkipped: false,
     groupKey: null,
+    parts: [],
     finishedAt: "",
   };
 }

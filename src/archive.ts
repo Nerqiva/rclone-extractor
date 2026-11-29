@@ -64,13 +64,62 @@ export function isSupported(name: string): boolean {
   return isRclonexFormat(name);
 }
 
+/** One logical multivolume set; `first` marks the volume that gets queued. */
+export type ArchiveVolume = { key: string; index: number; first: boolean };
+
+/**
+ * Place a relative path in its multivolume set. Keys are lowercased and
+ * directory-scoped so equal names in different folders stay separate. Returns
+ * null for archives that are not part of a set.
+ */
+export function archiveVolumeOf(rel: string): ArchiveVolume | null {
+  const base = baseNameOf(rel);
+  const lower = base.toLowerCase();
+  const dir = rel.slice(0, rel.length - base.length).toLowerCase();
+  let m = /^(.*)\.part(\d+)\.rar$/.exec(lower);
+  if (m) {
+    const index = Number(m[2]);
+    return { key: `${dir}${m[1]}.part.rar`, index, first: index === 1 };
+  }
+  m = /^(.*)\.7z\.(\d{3})$/.exec(lower);
+  if (m) {
+    const index = Number(m[2]);
+    return { key: `${dir}${m[1]}.7z`, index, first: index === 1 };
+  }
+  m = /^(.*)\.r(\d{2})$/.exec(lower);
+  if (m) {
+    return { key: `${dir}${m[1]}.rar`, index: 100 + Number(m[2]), first: false };
+  }
+  if (lower.endsWith(".rar")) {
+    return { key: `${dir}${lower}`, index: 1, first: true };
+  }
+  return null;
+}
+
+/** True for a companion volume that must be listed but never queued. */
+export function isArchiveVolumePart(name: string): boolean {
+  return archiveVolumeOf(name)?.first === false;
+}
+
+/** Decode the JSON companion-volume list stored on an archive row. */
+export function parseArchiveParts(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value.filter((p): p is string => typeof p === "string" && isSafeRel(p));
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Glob patterns for `rclone lsf --include` matching the names
  * {@link isSupported} accepts (case-insensitively, with --ignore-case).
  * Multivolume volumes are matched broadly (`.7z.NNN`; `.partN.rar` via
  * `*.rar`) because globs cannot express "zero or more padding then 1";
- * first-volume selection stays in-app. Old-style `.rNN` volumes are not
- * queueable at all, so no pattern is emitted for them.
+ * first-volume selection stays in-app. Old-style `.rNN` volumes are matched
+ * so they can be attached to their first volume, but are never queued.
  */
 export function archiveIncludePatterns(): string[] {
   return [
@@ -79,6 +128,7 @@ export function archiveIncludePatterns(): string[] {
     "*.7z",
     "*.7z.[0-9][0-9][0-9]",
     "*.iso",
+    "*.r[0-9][0-9]",
   ];
 }
 

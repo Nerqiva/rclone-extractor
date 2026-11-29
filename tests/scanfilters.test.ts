@@ -34,7 +34,13 @@ const NATIVE = [
   ".zip",
   ".tar",
 ];
-const RCLONEX_ONLY = ["*.rar", "*.7z", "*.7z.[0-9][0-9][0-9]", "*.iso"];
+const RCLONEX_ONLY = [
+  "*.rar",
+  "*.7z",
+  "*.7z.[0-9][0-9][0-9]",
+  "*.iso",
+  "*.r[0-9][0-9]",
+];
 
 // Emulates rclone's glob matching with --ignore-case: a pattern without a
 // slash matches from the end of the path at a complete path-element boundary.
@@ -108,8 +114,6 @@ test("non-archives and other-volume files are not hidden by the globs", () => {
     "notes.txt",
     "image.png",
     "video.mp4",
-    "x.r00", // old-style volumes are never queueable
-    "x.r99",
     "file.tar.gz.bak",
     "x.7z.bak",
     "nomatch.txt.gz",
@@ -117,8 +121,6 @@ test("non-archives and other-volume files are not hidden by the globs", () => {
   for (const name of neverMatch) {
     expect(matchesAny(archiveIncludePatterns(), name)).toBe(false);
   }
-  // .rNN is not matched even with rclonex enabled (first volume is the .rar)
-  expect(matchesAny(archiveIncludePatterns(), "x.r00")).toBe(false);
 });
 
 test("multivolume globs are broad; first-volume selection stays in-app", () => {
@@ -130,6 +132,8 @@ test("multivolume globs are broad; first-volume selection stays in-app", () => {
   expect(isSupported("x.7z.999")).toBe(false);
   expect(matchesAny(patterns, "x.part01.rar")).toBe(true);
   expect(isSupported("x.part01.rar")).toBe(true);
+  expect(matchesAny(patterns, "x.r00")).toBe(true);
+  expect(isSupported("x.r00")).toBe(false);
 });
 
 let db: typeof import("../src/db") | null = null;

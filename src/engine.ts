@@ -27,6 +27,8 @@ import {
   parseTrashSubdir,
   isRclonexFormat,
   archiveFamily,
+  archiveVolumeOf,
+  parseArchiveParts,
   namesRelated,
   TRASH,
   type SkipReason,
@@ -38,6 +40,32 @@ import {
 // inspection produced a verdict); `open` is true when it passed. Created
 // fresh each run. Never persisted.
 type GroupState = { ref: string | null; open: boolean };
+
+/** Attach each set's companion volumes to the queued first volume. */
+async function attachArchiveParts(
+  rows: { path: string; size: number }[],
+): Promise<void> {
+  const partsByKey = new Map<string, { path: string; index: number }[]>();
+  for (const row of rows) {
+    const vol = archiveVolumeOf(row.path);
+    if (!vol || vol.first) continue;
+    const list = partsByKey.get(vol.key) ?? [];
+    list.push({ path: row.path, index: vol.index });
+    partsByKey.set(vol.key, list);
+  }
+  for (const row of rows) {
+    const vol = archiveVolumeOf(row.path);
+    if (!vol || !vol.first) continue;
+    const parts = (partsByKey.get(vol.key) ?? [])
+      .slice()
+      .sort((a, b) => a.index - b.index || a.path.localeCompare(b.path))
+      .map((p) => p.path);
+    await store.run("UPDATE archives SET parts=? WHERE path=?", [
+      JSON.stringify(parts),
+      row.path,
+    ]);
+  }
+}
 
 export type JobStatus = "queued" | "active" | "done" | "failed" | "skipped";
 
@@ -60,6 +88,9 @@ export interface JobState {
   // rest of the run; the flag dies with the run, so the DB row stays queued.
   queueSkipped: boolean;
   groupKey: string | null;
+  // Companion volumes of this set, in volume order. The first volume alone
+  // drives extraction; every part is trashed together when it finishes.
+  parts: string[];
   finishedAt: string;
 }
 
@@ -157,8 +188,13 @@ export async function performPasswordMove(
   if (!Number.isInteger(id) || id <= 0) {
     return { kind: "rejected", message: "Not found.", level: "err" };
   }
-  const row = await store.get1<{ path: string; status: string; error_kind: string | null }>(
-    "SELECT path, status, error_kind FROM archives WHERE id = ?",
+  const row = await store.get1<{
+    path: string;
+    status: string;
+    error_kind: string | null;
+    parts: string;
+  }>(
+    "SELECT path, status, error_kind, parts FROM archives WHERE id = ?",
     [id],
   );
   if (!row || row.error_kind !== "password") {
@@ -172,7 +208,8 @@ export async function performPasswordMove(
     };
   }
   const rel = String(row.path);
-  if (!isSafeRel(rel)) {
+  const rels = [rel, ...parseArchiveParts(row.parts)];
+  if (rels.some((r) => !isSafeRel(r))) {
     return {
       kind: "rejected",
       message: "Stored path is unsafe; refusing to move it.",
@@ -192,34 +229,63 @@ export async function performPasswordMove(
   }
   const ref = { scope: "archive" as const, refId: id, kind: "extract" as const };
   const rc = await Rclone.fromSettings();
-  const trashRel = normalizeRel(`${trash}/${rel}`);
-  const srcRel = del ? rel : trashRel;
-  const destRel = del ? trashRel : rel;
-  if (!del && (await rc.existsPath(srcRel)) === false) {
-    // The trash copy is gone; the row can never be restored. Drop it only on
-    // a confirmed absence: a failed lsl must not destroy the archive row.
-    await store.run("DELETE FROM log_lines WHERE scope='archive' AND ref_id = ?", [id]);
-    await store.run("DELETE FROM archives WHERE id = ?", [id]);
-    return { kind: "dropped" };
+  const pairs = rels.map((r) => {
+    const trashRel = normalizeRel(`${trash}/${r}`);
+    return del ? { src: r, dest: trashRel } : { src: trashRel, dest: r };
+  });
+  if (!del) {
+    const absent = [];
+    for (const p of pairs) {
+      if ((await rc.existsPath(p.src)) === false) absent.push(p);
+    }
+    if (absent.length === pairs.length) {
+      // Every trash copy is gone; the row can never be restored. Drop it only
+      // on confirmed absences: a failed lsl must not destroy the archive row.
+      await store.run("DELETE FROM log_lines WHERE scope='archive' AND ref_id = ?", [id]);
+      await store.run("DELETE FROM archives WHERE id = ?", [id]);
+      return { kind: "dropped" };
+    }
+    if (absent.length > 0) {
+      return {
+        kind: "rejected",
+        message: "Some parts are no longer in the trash; the set cannot be restored as one archive.",
+        level: "err",
+      };
+    }
   }
-  if (await rc.existsPath(destRel)) {
-    return {
-      kind: "rejected",
-      message: del
-        ? `The trash already contains ${destRel}. Remove it before deleting.`
-        : `A file now exists at ${destRel}. Remove it before restoring.`,
-      level: "err",
-    };
+  const pending: typeof pairs = [];
+  for (const p of pairs) {
+    if (await rc.existsPath(p.dest)) {
+      return {
+        kind: "rejected",
+        message: del
+          ? `The trash already contains ${p.dest}. Remove it before deleting.`
+          : `A file now exists at ${p.dest}. Remove it before restoring.`,
+        level: "err",
+      };
+    }
+    pending.push(p);
   }
-  const res = await rc.moveToRel(srcRel, destRel, ref);
-  if (res.code !== 0) {
-    const detail =
-      (res.tail || []).slice(-1)[0] ?? res.stderr.trim().split("\n").pop() ?? "unknown error";
-    return {
-      kind: "rejected",
-      message: `${del ? "Move to trash" : "Restore"} failed (exit ${res.code}): ${detail}`,
-      level: "err",
-    };
+  const moved: typeof pairs = [];
+  for (const p of pending) {
+    const res = await rc.moveToRel(p.src, p.dest, ref);
+    if (res.code !== 0) {
+      const detail =
+        (res.tail || []).slice(-1)[0] ?? res.stderr.trim().split("\n").pop() ?? "unknown error";
+      // A set is one archive: never leave only some of its parts moved.
+      const rollback = [...moved].reverse();
+      let rollbackFailed = false;
+      for (const done of rollback) {
+        const back = await rc.moveToRel(done.dest, done.src, ref);
+        if (back.code !== 0) rollbackFailed = true;
+      }
+      return {
+        kind: "rejected",
+        message: `${del ? "Move to trash" : "Restore"} failed (exit ${res.code}) for ${p.dest}: ${detail}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`,
+        level: "err",
+      };
+    }
+    moved.push(p);
   }
   if (del) {
     await store.run("UPDATE archives SET status='deleted', updated_at=? WHERE id=?", [
@@ -585,23 +651,27 @@ async function cancelRequestedCached(): Promise<boolean> {
 /**
  * An archive whose copy is already in trash AND whose source is gone was
  * fully processed: the crash or skip landed between trash() and the
- * done-UPDATE. A source that came back is a new upload, so a stale trash copy
- * must not finalize it. Inconclusive probes are not evidence either way.
- * Returns true when it settled the archive.
+ * done-UPDATE. Every volume of a set must satisfy this; a source that came
+ * back is a new upload, so a stale trash copy must not finalize it.
+ * Inconclusive probes are not evidence either way. Returns true when it
+ * settled the archive.
  */
 async function settleArchiveIfInTrash(
   archiveId: number,
-  rel: string,
+  rels: string[],
   rc: Rclone,
   trash: string,
   logLine: string,
 ): Promise<boolean> {
-  if (!isSafeRel(rel)) return false;
-  try {
-    if ((await rc.existsPath(rel)) !== false) return false;
-    if ((await rc.existsPath(`${trash}/${rel}`)) !== true) return false;
-  } catch {
-    return false;
+  if (rels.length === 0) return false;
+  for (const rel of rels) {
+    if (!isSafeRel(rel)) return false;
+    try {
+      if ((await rc.existsPath(rel)) !== false) return false;
+      if ((await rc.existsPath(`${trash}/${rel}`)) !== true) return false;
+    } catch {
+      return false;
+    }
   }
   await store.run(
     "UPDATE archives SET status='done', error_kind=NULL, updated_at=? WHERE id=?",
@@ -626,9 +696,10 @@ async function settleTrashMovedArchives(ids: number[]): Promise<number> {
   const rows = await store.query<{
     id: number | string;
     path: string;
+    parts: string;
     run_trash: string | null;
   }>(
-    `SELECT a.id, a.path, r.trash_subdir AS run_trash
+    `SELECT a.id, a.path, a.parts, r.trash_subdir AS run_trash
      FROM archives a LEFT JOIN runs r ON r.id = a.last_run_id
      WHERE a.status='extracting' AND a.id IN (${ph})`,
     ids,
@@ -649,7 +720,7 @@ async function settleTrashMovedArchives(ids: number[]): Promise<number> {
     if (
       await settleArchiveIfInTrash(
         Number(row.id),
-        String(row.path),
+        [String(row.path), ...parseArchiveParts(row.parts)],
         rc,
         trash,
         "recovered: archive was already moved to trash; finalized as done",
@@ -1124,6 +1195,7 @@ async function runEngineBody(): Promise<void> {
     );
 
     const scanRows: { path: string; size: number }[] = [];
+    let attachSource: { path: string; size: number }[] = scanRows;
     let queued = 0;
     let skippedUnsafe = 0;
     let ignoredTooLarge = 0;
@@ -1168,6 +1240,10 @@ async function runEngineBody(): Promise<void> {
         return;
       }
       scanRows.push({ path: rel, size });
+      // Companion volumes are recorded above but never queued on their own;
+      // they are attached to the first volume once the full listing is known.
+      const volume = archiveVolumeOf(rel);
+      if (volume && !volume.first) return;
       // Keep listing: sort_by/sort_dir are applied before queue_max selects.
       const prev = existing.get(rel);
       if (!prev) {
@@ -1203,6 +1279,7 @@ async function runEngineBody(): Promise<void> {
       const stored = await store.query<{ path: string; size: number }>(
         "SELECT path, size FROM scan_listing",
       );
+      attachSource = stored;
       for (const row of stored) {
         // The snapshot was validated when captured; re-check it here because
         // safety and size settings may have changed since that scan.
@@ -1210,6 +1287,9 @@ async function runEngineBody(): Promise<void> {
         if (isTrashPath(row.path, trashSubdir)) continue;
         if (maxArchiveSize > 0 && row.size > maxArchiveSize) continue;
         if (minArchiveSize > 0 && row.size < minArchiveSize) continue;
+        // Companion volumes are attached to their first volume below.
+        const volume = archiveVolumeOf(row.path);
+        if (volume && !volume.first) continue;
         // Prior completion status wins: done/failed/skipped archives keep
         // their state, and already-queued rows need no rewrite.
         if (existing.has(row.path)) continue;
@@ -1222,6 +1302,8 @@ async function runEngineBody(): Promise<void> {
       }
       logger.info(`reused stored listing: ${queued} new archive(s) queued`);
     }
+
+    await attachArchiveParts(attachSource);
 
     if (skippedUnsafe > 0) {
       warn(`listing skipped ${skippedUnsafe} unsafe path(s) from the remote`);
@@ -1337,8 +1419,13 @@ async function runEngineBody(): Promise<void> {
       : [];
     if (maxArchiveSize > 0) queueParams.push(maxArchiveSize);
     if (minArchiveSize > 0) queueParams.push(minArchiveSize);
-    const rows = await store.query<{ id: number; path: string; size: number }>(
-      `SELECT id, path, size FROM archives ${queueWhere} ORDER BY ${sortBy} ${sortDir} LIMIT ?`,
+    const rows = await store.query<{
+      id: number;
+      path: string;
+      size: number;
+      parts: string;
+    }>(
+      `SELECT id, path, size, parts FROM archives ${queueWhere} ORDER BY ${sortBy} ${sortDir} LIMIT ?`,
       [...queueParams, queueMax],
     );
 
@@ -1399,6 +1486,7 @@ async function runEngineBody(): Promise<void> {
         skipInspection: false,
         queueSkipped: false,
         groupKey,
+        parts: parseArchiveParts(row.parts),
         finishedAt: "",
       });
     });
@@ -1774,8 +1862,17 @@ async function runEngineBody(): Promise<void> {
             const trashed = await withRetries(
               job,
               policy,
-              () => rc.trash(rel, trashSubdir, ref, statsTracker(runRowId, job)),
-              { label: `trash ${rel}`, log: (line) => logger.info(line) },
+              () =>
+                rc.trash(
+                  [rel, ...job.parts],
+                  trashSubdir,
+                  ref,
+                  statsTracker(runRowId, job),
+                ),
+              {
+                label: `trash ${[rel, ...job.parts].join(", ")}`,
+                log: (line) => logger.info(line),
+              },
             );
             setStage("");
             if (trashed.code !== 0) {
@@ -1816,7 +1913,7 @@ async function runEngineBody(): Promise<void> {
           job.skipArchive = false; // consumed by this archive
           settledInTrash = await settleArchiveIfInTrash(
             row.id,
-            rel,
+            [rel, ...job.parts],
             rc,
             trashSubdir,
             "archive already in trash; finalized as done",

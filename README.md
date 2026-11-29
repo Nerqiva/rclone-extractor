@@ -597,9 +597,13 @@ TAR; there is no toggle.
   first volume of a set: `part1.rar` / `.7z.001` / plain `.rar`), and every
   queued archive is extracted with rclonex. Promotion/move/trash/purge stay
   rclone operations.
-- **Multivolume sets**. Only the first volume is queued and extracted:
-  `name.part1.rar` (or `part01.rar`), `name.rar` (old-style `.r00…` sets), and
-  `name.7z.001`. Volumes 2..N are never queued. The stem used for temp
+- **Multivolume sets**. A set is treated as one archive: only the first volume
+  is queued and extracted (`name.part1.rar` / `part01.rar`, `name.rar` for old
+  `.r00…` sets, or `name.7z.001`). Volumes 2..N are listed and attached to that
+  first volume, never queued on their own. The job card and archive log row
+  show a small `N parts` marker, and **every part is moved to trash together**
+  after a successful extraction. Recovery also waits for all parts to be in
+  trash before finalizing an interrupted archive. The stem used for temp
   extraction names strips the multivolume marker.
 - **RAR5** is supported as part of the RAR format. No separate toggle.
 - **Inspection happens after extraction** for RcloneX-handled archives
@@ -903,7 +907,9 @@ instead of showing the newest one.
   from there (by hand, say), the stale entry is dropped instead of failing
   forever. Delete/Restore can be requested while a task is running: the move
   is queued in memory, shown as **pending**, and executed when the current
-  archive finishes. A restart discards the queue.
+  archive finishes. A restart discards the queue. A multi-volume set is
+  deleted or restored as one archive: every part moves together, and a failed
+  part rolls back the parts already moved.
 
 ### Backend adapter
 

@@ -166,7 +166,7 @@ test("each rclone command receives only its own extra flags", async () => {
   await rc.listTopDirs("root");
   await rc.archiveList("seeded.zip", ref, () => {});
   await rc.promote("seeded.zip", "tmp", ref, null);
-  await rc.trash("seeded.zip", ".Trash", ref);
+  await rc.trash(["seeded.zip"], ".Trash", ref);
   await rc.moveToRel("seeded.zip", ".Trash/seeded.zip", ref);
   const cat = await rc.openCat("seeded.zip");
   await new Response(cat.stdout).text();
@@ -205,7 +205,7 @@ test("moveto never inherits flags from another group or the legacy key", async (
   await setAllMarkers(["moveto_extra_flags"]);
   await db.setSetting("remote_flags", "--fast-list LEGACY-LEAK");
   const rc = await Rclone.fromSettings();
-  await rc.trash("seeded.zip", ".Trash", ref);
+  await rc.trash(["seeded.zip"], ".Trash", ref);
   await rc.moveToRel("seeded.zip", ".Trash/seeded.zip", ref);
   const moves = calls(rcloneLog).filter((l) => l.includes(" moveto "));
   expect(moves.length).toBe(2);

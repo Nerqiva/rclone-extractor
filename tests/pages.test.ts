@@ -95,6 +95,7 @@ test("the queue toggle counts queued archives", async () => {
         skipArchive: false,
         skipInspection: false, queueSkipped: false,
         groupKey: null,
+        parts: [],
         finishedAt: "",
       },
     ],

@@ -118,6 +118,7 @@ function queuedJob(id: number): Job {
     skipInspection: false,
     queueSkipped: false,
     groupKey: null,
+    parts: [],
     finishedAt: "",
   };
 }

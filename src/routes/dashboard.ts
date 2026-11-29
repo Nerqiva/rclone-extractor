@@ -7,6 +7,7 @@ import {
   indeterminateBar,
   logToggleButton,
   minibar,
+  partsBadge,
   pill,
   retryBadge,
   statusBadge,
@@ -31,6 +32,7 @@ interface JobView {
   attempt: number;
   cooldownUntil: number;
   order: number;
+  parts: number;
   finishedAt: string;
   skipping: boolean;
 }
@@ -72,6 +74,7 @@ function jobViews(): JobView[] {
       attempt: job.attempt,
       cooldownUntil: job.cooldownUntil,
       order: job.order,
+      parts: job.parts.length + 1,
       finishedAt: job.finishedAt,
       skipping: job.skipArchive,
     });
@@ -264,6 +267,7 @@ function jobCards(jobs: JobView[]): string {
       <div class="job-card-head">
         ${statusBadge(label, jobStatusClass(job.status))}
         ${pill(job.status, jobPillClass(job.status))}
+        ${partsBadge(job.parts)}
         <span class="queue-id">Queue ID #${job.id}</span>
         ${retryBadge(job.attempt, job.cooldownUntil, true)}
       </div>

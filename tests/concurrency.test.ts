@@ -372,6 +372,7 @@ test("the polled fragment renders active and History cards with Queue IDs", asyn
     skipArchive: false,
     skipInspection: false, queueSkipped: false,
     groupKey: null,
+    parts: [],
     finishedAt: "",
   });
   engineState.jobs = new Map([
@@ -425,6 +426,7 @@ test("only the five newest terminal archives appear in History", async () => {
     skipArchive: false,
     skipInspection: false, queueSkipped: false,
     groupKey: null,
+    parts: [],
     finishedAt: status === "failed" ? new Date(base + offset).toISOString() : "",
   });
   engineState.jobs = new Map([
@@ -474,6 +476,7 @@ test("the queue page caps at 20 rows per page and shows Queue IDs", async () => 
         skipArchive: false,
         skipInspection: false, queueSkipped: false,
         groupKey: null,
+        parts: [] as string[],
             finishedAt: "",
       },
     ] as const;
@@ -515,6 +518,7 @@ test("the archives tab renders live phase and a bar for in-flight rows", async (
         status: "extracting",
         error_kind: null,
         updated_at: new Date().toISOString(),
+        parts: "[]",
       },
     ],
     new Map([

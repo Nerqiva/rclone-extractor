@@ -1,6 +1,7 @@
 import { store } from "./db";
 import { esc } from "./ui";
-import { capNotice, emptyState, indeterminateBar, logActions, minibar, pill, retryBadge, statusBadge } from "./cardui";
+import { capNotice, emptyState, indeterminateBar, logActions, minibar, partsBadge, pill, retryBadge, statusBadge } from "./cardui";
+import { parseArchiveParts } from "./archive";
 import { formatBytes } from "./format";
 import { baseNameOf } from "./domain";
 import { relativeTime } from "./errorrows";
@@ -22,13 +23,14 @@ export interface ArchiveLogRow {
   status: string;
   error_kind: string | null;
   updated_at: string;
+  parts: string;
 }
 
 export const ARCHIVE_ROW_LIMIT = 500;
 
 export async function readArchiveLogRows(runId: number): Promise<ArchiveLogRow[]> {
   return store.query<ArchiveLogRow>(
-    "SELECT id, path, size, status, error_kind, updated_at FROM archives WHERE last_run_id = ? ORDER BY updated_at ASC, id ASC LIMIT ?",
+    "SELECT id, path, size, status, error_kind, updated_at, parts FROM archives WHERE last_run_id = ? ORDER BY updated_at ASC, id ASC LIMIT ?",
     [runId, ARCHIVE_ROW_LIMIT],
   );
 }
@@ -52,6 +54,7 @@ export function renderArchiveLogRows(
       const id = Number(r.id);
       const idAttr = encodeURIComponent(String(id));
       const name = baseNameOf(r.path) || r.path;
+      const parts = parseArchiveParts(r.parts).length + 1;
       const [pillCls, basePill] = PILL[r.status] ?? ["", r.status];
       const pillMarkup = r.error_kind
         ? pill(r.error_kind, pillCls || "err")
@@ -80,7 +83,7 @@ export function renderArchiveLogRows(
         <div class="error-card-head">
           <span class="error-name" title="${esc(r.path)}">${esc(name)}</span>
           <span class="queue-id">Queue ID #${id}</span>
-          ${phase}${pillMarkup}
+          ${phase}${pillMarkup}${partsBadge(parts)}
           ${live ? retryBadge(live.attempt, live.cooldownUntil) : ""}
         </div>
         <div class="error-path muted">${esc(r.path)}</div>

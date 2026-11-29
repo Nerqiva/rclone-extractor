@@ -61,6 +61,7 @@ function activeJob(id: number, phase = "Extracting") {
     skipInspection: false,
     queueSkipped: false,
     groupKey: null,
+    parts: [],
     finishedAt: "",
   };
 }

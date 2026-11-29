@@ -1,5 +1,5 @@
 import { test, expect, beforeAll, beforeEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,11 +22,19 @@ case "$1" in
         if [ -f "${markers}/fail_probe" ]; then exit 1; fi
         if [ -f "${markers}/absent3" ]; then exit 3; fi
         if [ -f "${markers}/absent" ]; then exit 0; fi
+        case "$2" in
+          *part2*) if [ -f "${markers}/absent_part2" ]; then exit 0; fi ;;
+        esac
         echo "present"; exit 0 ;;
       *) exit 0 ;;
     esac
     ;;
-  moveto) echo "$*" >> "${moveLog}"; exit 0 ;;
+  moveto)
+    echo "$*" >> "${moveLog}"
+    case "$*" in
+      *part2*) if [ -f "${markers}/fail_move" ]; then exit 9; fi ;;
+    esac
+    exit 0 ;;
 esac
 exit 0
 `;
@@ -37,10 +45,14 @@ let store: typeof import("../src/db").store;
 let setSetting: typeof import("../src/db").setSetting;
 let performPasswordMove: typeof import("../src/engine").performPasswordMove;
 
-async function insertDeleted(path: string): Promise<number> {
+async function insertDeleted(
+  path: string,
+  status = "deleted",
+  parts: string[] = [],
+): Promise<number> {
   const id = await store.insertReturningId(
-    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at) VALUES(?, 1, 'deleted', 'password', 't', 't')",
-    [path],
+    "INSERT INTO archives(path, size, status, error_kind, parts, created_at, updated_at) VALUES(?, 1, ?, 'password', ?, 't', 't')",
+    [path, status, JSON.stringify(parts)],
   );
   await store.run(
     "INSERT INTO log_lines(scope, ref_id, kind, ts, line) VALUES('archive', ?, 'extract', 't', 'raw line')",
@@ -64,7 +76,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await store.run("DELETE FROM archives");
   await store.run("DELETE FROM log_lines");
-  for (const name of ["fail_probe", "absent", "absent3"]) {
+  for (const name of ["fail_probe", "absent", "absent3", "fail_move", "absent_part2"]) {
     rmSync(join(markers, name), { force: true });
   }
   rmSync(moveLog, { force: true });
@@ -109,4 +121,58 @@ test("a present trash copy is restored normally", async () => {
   );
   expect(row?.status).toBe("queued");
   expect(existsSync(moveLog)).toBe(true);
+});
+
+const scanRoot = join(base, "scan");
+const setPath = "set/protected.part1.rar";
+const setParts = ["set/protected.part2.rar", "set/protected.part3.rar"];
+
+test("delete moves every part of a set to trash", async () => {
+  writeFileSync(join(markers, "absent"), "");
+  const id = await insertDeleted(setPath, "password", setParts);
+  const result = await performPasswordMove("delete", id);
+  expect(result.kind).toBe("moved");
+  const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id=?", [id]);
+  expect(row?.status).toBe("deleted");
+  const log = readFileSync(moveLog, "utf8");
+  for (const rel of [setPath, ...setParts]) {
+    expect(log).toContain(`moveto ${join(scanRoot, rel)} ${join(scanRoot, "trash", rel)}`);
+  }
+});
+
+test("restore moves every part of a set back and re-queues it", async () => {
+  const id = await insertDeleted(setPath, "deleted", setParts);
+  const result = await performPasswordMove("restore", id);
+  expect(result.kind).toBe("moved");
+  const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id=?", [id]);
+  expect(row?.status).toBe("queued");
+  const log = readFileSync(moveLog, "utf8");
+  for (const rel of [setPath, ...setParts]) {
+    expect(log).toContain(`moveto ${join(scanRoot, "trash", rel)} ${join(scanRoot, rel)}`);
+  }
+});
+
+test("restore refuses a set with a missing part and moves nothing", async () => {
+  writeFileSync(join(markers, "absent_part2"), "");
+  const id = await insertDeleted(setPath, "deleted", setParts);
+  const result = await performPasswordMove("restore", id);
+  expect(result.kind).toBe("rejected");
+  expect(result.kind === "rejected" && result.message).toContain("Some parts");
+  const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id=?", [id]);
+  expect(row?.status).toBe("deleted");
+  expect(existsSync(moveLog)).toBe(false);
+});
+
+test("a failed part rolls back the parts already moved", async () => {
+  writeFileSync(join(markers, "fail_move"), "");
+  const id = await insertDeleted(setPath, "deleted", setParts);
+  const result = await performPasswordMove("restore", id);
+  expect(result.kind).toBe("rejected");
+  expect(result.kind === "rejected" && result.message).toContain("rolled back");
+  const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id=?", [id]);
+  expect(row?.status).toBe("deleted");
+  const log = readFileSync(moveLog, "utf8");
+  expect(log).toContain(`moveto ${join(scanRoot, "trash", setPath)} ${join(scanRoot, setPath)}`);
+  expect(log).toContain(`moveto ${join(scanRoot, setPath)} ${join(scanRoot, "trash", setPath)}`);
+  expect(log).not.toContain(join(scanRoot, setParts[1]));
 });

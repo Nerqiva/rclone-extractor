@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS archives(
   error_kind TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  last_run_id INTEGER
+  last_run_id INTEGER,
+  parts TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS scan_listing(
@@ -82,7 +83,8 @@ CREATE TABLE IF NOT EXISTS archives(
   error_kind TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  last_run_id BIGINT
+  last_run_id BIGINT,
+  parts TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS scan_listing(

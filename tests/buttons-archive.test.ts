@@ -132,6 +132,7 @@ function job(id: number, phase: string, status: JobState["status"] = "active"): 
     skipInspection: false,
     queueSkipped: false,
     groupKey: null,
+    parts: [],
     finishedAt: "",
   };
 }

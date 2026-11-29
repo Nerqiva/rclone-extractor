@@ -93,6 +93,7 @@ async function initDbOnce(): Promise<void> {
   await migrateDropSessionsCreatedAt();
   await migrateRclonexArchiveBufferSize();
   await migrateArchivesLastRun();
+  await migrateArchivesParts();
   await migrateArchivesStatusIndex();
   await migrateScanListing();
   await migrateRemoteFlags();
@@ -340,6 +341,22 @@ async function migrateArchivesLastRun(): Promise<void> {
     );
   } catch (e) {
     console.warn(`could not create archives.last_run_id index: ${String(e)}`);
+  }
+}
+
+/**
+ * Add `archives.parts`: a JSON array of companion volume paths for a
+ * multivolume set. Idempotent; fresh schemas already include the column.
+ */
+async function migrateArchivesParts(): Promise<void> {
+  try {
+    await store.run(
+      "ALTER TABLE archives ADD COLUMN parts TEXT NOT NULL DEFAULT '[]'",
+    );
+    console.log("migrated: added archives.parts");
+  } catch (e) {
+    const msg = String(e).toLowerCase();
+    if (!msg.includes("duplicate") && !msg.includes("already exists")) throw e;
   }
 }
 

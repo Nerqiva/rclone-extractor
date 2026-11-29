@@ -12,6 +12,11 @@ export function pill(text: string, kind = ""): string {
   return `<span class="pill${kind ? ` ${kind}` : ""}">${esc(text)}</span>`;
 }
 
+/** Marker for a multivolume set. `count` includes the first volume. */
+export function partsBadge(count: number): string {
+  return count > 1 ? pill(`${count} parts`) : "";
+}
+
 export function capNotice(count: number, cap: number, label: string): string {
   return count >= cap
     ? `<p class="note cap-notice">Showing the first ${cap} ${esc(label)}. Additional rows are not listed.</p>`
