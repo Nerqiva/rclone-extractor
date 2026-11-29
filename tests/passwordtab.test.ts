@@ -64,7 +64,7 @@ beforeAll(async () => {
   const scanRoot = join(process.env.DATA_DIR!, "scan");
   mkdirSync(scanRoot, { recursive: true });
   await setSetting("scan_root", scanRoot);
-  await setSetting("trash_subdir", "trash"); // pin it; mock markers key off "trash"
+  await setSetting("trash_dir", "trash"); // pin it; mock markers key off "trash"
   actions = (await import("../src/routes/actions")).actions;
   const app = new Hono();
   app.route("/", actions);
@@ -241,7 +241,7 @@ test("restore refuses when a file now exists at the original path", async () => 
 });
 
 test("errors page rows exclude password archives", async () => {
-  await setSetting("trash_subdir", "trash");
+  await setSetting("trash_dir", "trash");
   await insertPasswordArchive("hidden/protected.7z");
   const { readErrorRows } = await import("../src/errorrows");
   const rows = await readErrorRows(store);

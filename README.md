@@ -68,7 +68,7 @@ scan  →  extract  →  promote  →  trash
   subdirectory each start their own group; nothing persists across runs.
 - **Content filters before extraction**. Every archive is inspected with
   `rclone archive list --files-only`; torrent/website/tiny/empty or
-  unreadable archives are skipped, never extracted. Archives in `trash_subdir`
+  unreadable archives are skipped, never extracted. Archives in `trash_dir`
   are not queued. Archives classified as website dumps (two or more distinct
   web-development extensions anywhere in the archive) are skipped entirely.
   For RcloneX-handled formats (RAR/7Z/ISO/multivolume). Where inspection
@@ -264,7 +264,7 @@ TRUST_PROXY=0                          # 1 = trust X-Forwarded-For/X-Real-IP for
 
 > The remaining settings (`scan_root`, the per-command `*_extra_flags` fields,
 > `queue_max`, `concurrency`, `max_archive_size`, `min_archive_size`, `sort_by`,
-> `sort_dir`, `trash_subdir`, `resume`, `reuse_scan`) are configured on the
+> `sort_dir`, `trash_dir`, `resume`, `reuse_scan`) are configured on the
 > **Configuration** page and stored in the database. See the tables below.
 
 ---
@@ -279,9 +279,9 @@ are stored immediately but apply from the **next run**. The running task
 is not affected. Specifically:
 
 - Everything the run uses is read once at its start and kept for its whole
-  lifetime (`scan_root`, limits, sort order, `concurrency`, `trash_subdir`, `tmp_dir`,
+  lifetime (`scan_root`, limits, sort order, `concurrency`, `trash_dir`, `tmp_dir`,
   `resume`, `reuse_scan`, `auto_skip_known`, all RcloneX settings, and every
-  `*_extra_flags` field). Crash recovery reads `trash_subdir` from the saved
+  `*_extra_flags` field). Crash recovery reads `trash_dir` from the saved
   run row, so a mid-run change cannot move the trash check to another folder.
 - At its start the run also takes a **private snapshot of `rclone_conf`**
   (a mode-`0600` copy kept for the duration of the run and deleted when it
@@ -378,7 +378,7 @@ a later poll does not bring the button back.
 | `rclonex_archive_password_enabled` + `rclonex_archive_password` | Password for encrypted RAR/7Z archives (multivolume sets included), off by default. It is exported as `RCLONE_ARCHIVE_PASSWORD` to rclonex during extraction, never passed in argv or written to the command log. The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
 | `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. Native 7z and RAR memory comes from the archive dictionary. `0` keeps rclonex's own default. The Configuration page asks for MB/GB. |
 | `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. Sorting covers the whole scan before `queue_max` selects the run, so a size sort can pick archives listed late. |
-| `trash_subdir` | Folder the processed archive is moved into (default `.Trash`). |
+| `trash_dir` | Where the processed archive is moved (default `.Trash`). A relative path resolves inside `scan_root`; a remote path such as `remote:Trash` or an absolute path is used as-is, and the archive's path is appended to it. |
 | `tmp_dir` | Where rclone extracts archives temporarily (default `.Rclone-Extractor-tmp`). A relative path resolves inside `scan_root`; use `remote:path/to/dir` or `/abs/local/path` to extract elsewhere. Extraction output that may be resumed lives under `<tmp_dir>/resume/<queue-id>/<stem>`. |
 | `resume` | **Continue previous task.** Re-queue interrupted archives on boot/start; when off, they are marked `failed`/`killed`. |
 | `rclone_conf` | Base64-encoded rclone config (encrypted at rest). Falls back to the `RCLONE_CONF` environment variable when empty. When set, it is written to `/app/data/rclone.conf` before rclone runs. If that path is not writable for any reason, it is written to `/tmp/app/data/rclone.conf` instead (warning in the server log and a toast). Otherwise the file at `/app/data/rclone.conf` (e.g. a mounted rclone.conf) is used as-is. |
@@ -481,8 +481,11 @@ extract: rclonex archive extract <ROOT>/<REL> <TMPDIR>/resume/<archiveid>/<stem>
 promote: rclone move <TMPDIR>/resume/<archiveid>/<stem> <ROOT>/<PARENT> [--exclude /<tmp-top-segment>/**] --delete-empty-src-dirs
 cleanup: rclone purge <TMPDIR>/resume/<archiveid>
 purge:   rclone purge <TMPDIR>/run_<runid>
-trash:   rclone moveto <ROOT>/<REL> <ROOT>/<trash_subdir>/<REL>
+trash:   rclone moveto <ROOT>/<REL> <TRASH>/<REL>
 ```
+
+`<TRASH>` is `<ROOT>/<trash_dir>` for a relative setting, or the full
+configured path for a remote or absolute one.
 
 `extract`, `promote` and `trash` are each retried after a failure: four attempts
 in total, with waits of `retry_cooldown_seconds`, twice that and four times
@@ -717,7 +720,7 @@ output at all likewise get a single `exit N (no output)` diagnostic line.
 - `queue_max` (clamped to a positive integer) caps both how many paths are
   accepted while listing and how many queued rows are selected for a run.
 - New paths are added as `queued`. Archives whose path lives under
-  `trash_subdir` are ignored both while listing and when the run selects
+  `trash_dir` are ignored both while listing and when the run selects
   queued rows, so they are never (re-)processed.
 - A path already marked `done` that appears in
   the listing again is treated as a new upload and re-queued. The original
@@ -802,7 +805,7 @@ output at all likewise get a single `exit N (no output)` diagnostic line.
 - An **app-caused error** (misconfiguration, a listing failure the app
   surfaces as an exception, a database error) closes the run with
   `outcome = error` and an `error_kind` code. `no_scan_root`,
-  `invalid_trash_subdir`, `invalid_tmp_dir`, `listing_failed`, or
+  `invalid_trash_dir`, `invalid_tmp_dir`, `listing_failed`, or
   `engine_error`. Plus log lines in the run's `errors` log. App errors never
   show as Interrupted or Completed.
 

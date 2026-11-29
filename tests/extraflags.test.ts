@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { parseTrashDir } from "../src/archive";
 
 /**
  * Per-subcommand extra flags. Every assertion drives a real stub binary and
@@ -166,7 +167,7 @@ test("each rclone command receives only its own extra flags", async () => {
   await rc.listTopDirs("root");
   await rc.archiveList("seeded.zip", ref, () => {});
   await rc.promote("seeded.zip", "tmp", ref, null);
-  await rc.trash(["seeded.zip"], ".Trash", ref);
+  await rc.trash(["seeded.zip"], parseTrashDir(".Trash")!, ref);
   await rc.moveToRel("seeded.zip", ".Trash/seeded.zip", ref);
   const cat = await rc.openCat("seeded.zip");
   await new Response(cat.stdout).text();
@@ -201,11 +202,24 @@ test("each rclone command receives only its own extra flags", async () => {
   for (const marker of Object.values(MARK)) expect(version).not.toContain(marker);
 }, 15_000);
 
+test("trash and full-path probes use the absolute trash destination", async () => {
+  const rc = await Rclone.fromSettings();
+  await rc.trash(["seeded.zip"], parseTrashDir("other:archive-trash")!, ref);
+  const move = oneCall(rcloneLog, " moveto ");
+  expect(move).toContain(`${scanRoot}/seeded.zip`);
+  expect(move).toContain("other:archive-trash/seeded.zip");
+
+  await rc.existsFullPath("other:archive-trash/seeded.zip");
+  expect(oneCall(rcloneLog, " lsl ")).toContain("other:archive-trash/seeded.zip");
+  await rc.statFileFull("other:archive-trash/seeded.zip");
+  expect(oneCall(rcloneLog, " lsjson ")).toContain("other:archive-trash/seeded.zip");
+}, 15_000);
+
 test("moveto never inherits flags from another group or the legacy key", async () => {
   await setAllMarkers(["moveto_extra_flags"]);
   await db.setSetting("remote_flags", "--fast-list LEGACY-LEAK");
   const rc = await Rclone.fromSettings();
-  await rc.trash(["seeded.zip"], ".Trash", ref);
+  await rc.trash(["seeded.zip"], parseTrashDir(".Trash")!, ref);
   await rc.moveToRel("seeded.zip", ".Trash/seeded.zip", ref);
   const moves = calls(rcloneLog).filter((l) => l.includes(" moveto "));
   expect(moves.length).toBe(2);

@@ -32,7 +32,7 @@ const defaults: Record<string, string> = {
   min_archive_size: "0",
   sort_by: "path",
   sort_dir: "asc",
-  trash_subdir: TRASH,
+  trash_dir: TRASH,
   cancel: "0",
   resume: "1",
   database_url: DATABASE_URL,
@@ -86,7 +86,7 @@ async function initDbOnce(): Promise<void> {
   await migrateRunsErrorKind();
   await migrateRunsLastState();
   await migrateRunsLastTouch();
-  await migrateRunsTrashSubdir();
+  await migrateRunsTrashDir();
   await migrateBackfillRunOutcome();
   await migrateDropLogs();
   await migrateDropLogLinesSeq();
@@ -189,7 +189,7 @@ async function migrateRunsOutcome(): Promise<void> {
 
 /**
  * Add `runs.error_kind`: short app-error code recorded when outcome='error'
- * (no_scan_root, invalid_trash_subdir, invalid_tmp_dir, listing_failed,
+ * (no_scan_root, invalid_trash_dir, invalid_tmp_dir, listing_failed,
  * engine_error). Idempotent; fresh installs already have it.
  */
 async function migrateRunsErrorKind(): Promise<void> {
@@ -307,14 +307,33 @@ async function migrateRunsLastTouch(): Promise<void> {
 }
 
 /**
- * Pin each run to the trash_subdir it started with. Crash recovery must look
+ * Pin each run to the trash_dir it started with. Crash recovery must look
  * where that run actually moved archives, not at a setting changed mid-run.
  * NULL on legacy runs means recovery falls back to the current setting.
  */
-async function migrateRunsTrashSubdir(): Promise<void> {
-  if (await columnExists("runs", "trash_subdir")) return;
-  await store.run("ALTER TABLE runs ADD COLUMN trash_subdir TEXT");
-  console.log("migrated: added runs.trash_subdir");
+async function migrateRunsTrashDir(): Promise<void> {
+  const oldColumn = await columnExists("runs", "trash_subdir");
+  const newColumn = await columnExists("runs", "trash_dir");
+  if (oldColumn && !newColumn) {
+    await store.run("ALTER TABLE runs RENAME COLUMN trash_subdir TO trash_dir");
+    console.log("migrated: renamed runs.trash_subdir to runs.trash_dir");
+  } else if (!oldColumn && !newColumn) {
+    await store.run("ALTER TABLE runs ADD COLUMN trash_dir TEXT");
+    console.log("migrated: added runs.trash_dir");
+  }
+  const oldSetting = await store.get1<{ key: string }>(
+    "SELECT key FROM settings WHERE key = 'trash_subdir'",
+  );
+  if (!oldSetting) return;
+  const newSetting = await store.get1<{ key: string }>(
+    "SELECT key FROM settings WHERE key = 'trash_dir'",
+  );
+  if (newSetting) {
+    await store.run("DELETE FROM settings WHERE key = 'trash_subdir'");
+  } else {
+    await store.run("UPDATE settings SET key = 'trash_dir' WHERE key = 'trash_subdir'");
+    console.log("migrated: renamed settings.trash_subdir to settings.trash_dir");
+  }
 }
 
 /**

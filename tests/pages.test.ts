@@ -104,6 +104,20 @@ test("the queue toggle counts queued archives", async () => {
   expect(await res.text()).toContain("Show Queue (1)");
 });
 
+test("Progress detail tips sit next to the labels, not the values", async () => {
+  const { progressPanel } = await import("../src/routes/dashboard");
+  engineState.runId = 7;
+  const body = await progressPanel();
+  const detail = /<dl[^>]*detail-grid[^>]*>([\s\S]*?)<\/dl>/.exec(body)?.[1];
+  expect(detail).toBeTruthy();
+  const rows = [...detail!.matchAll(/<dt>([\s\S]*?)<\/dt>\s*<dd>([\s\S]*?)<\/dd>/g)];
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(row[1]).toContain("info-tip");
+    expect(row[2]).not.toContain("info-tip");
+  }
+});
+
 test("Configuration page renders the sectioned plain-English form", async () => {
   const res = await app.request("/config");
   expect(res.status).toBe(200);

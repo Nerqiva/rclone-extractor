@@ -6,10 +6,12 @@ import {
   isSupported,
   isArchiveVolumePart,
   isSafeRel,
-  parseTrashSubdir,
+  trashArchivePath,
   archiveIncludePatterns,
+  isAbsoluteRemotePath,
+  type TrashDirSpec,
 } from "./archive";
-import { isAbsoluteTmpPath, type SweepResult, TMP_RUN_DIR_RE, RESUME_DIR } from "./tmpdir";
+import { type SweepResult, TMP_RUN_DIR_RE, RESUME_DIR } from "./tmpdir";
 import {
   RCLONE_CONF,
   RCLONE_CONF_PATH,
@@ -638,7 +640,7 @@ export class Rclone {
 
   /** Absolute paths (and `remote:` paths) are used as-is; relative ones are resolved against the scan root. */
   private fullPath(p: string): string {
-    return isAbsoluteTmpPath(p) ? p : `${this.root}/${p}`;
+    return isAbsoluteRemotePath(p) ? p : `${this.root}/${p}`;
   }
 
   async list(
@@ -1163,26 +1165,22 @@ export class Rclone {
   }
 
   /**
-   * Move every path in `rels` to the trash subdir. Paths are moved one by one
+   * Move every path in `rels` into the trash dir. Paths are moved one by one
    * so each volume of a set keeps its own name; any failure fails the set.
    */
   async trash(
     rels: string[],
-    subdir: string,
+    trashDir: TrashDirSpec,
     ref: RcloneRef,
     onStats?: (stats: ExtractStats) => void,
   ): Promise<Outcome> {
-    if (!parseTrashSubdir(subdir)) {
-      throw new Error(`unsafe trash_subdir refused: ${JSON.stringify(subdir)}`);
-    }
     const result: Outcome = { code: 0, tail: [], stderr: "", command: "" };
     for (const rel of rels) {
-      assertSafeRel(rel);
       const res = await this.streamTransfer(
         [
           "moveto",
           `${this.root}/${rel}`,
-          `${this.root}/${subdir}/${rel}`,
+          trashArchivePath(trashDir, rel, this.root),
           "--stats",
           "1s",
           "--stats-one-line",
@@ -1209,11 +1207,20 @@ export class Rclone {
    */
   async existsPath(rel: string): Promise<boolean | null> {
     assertSafeRel(rel);
+    return this.probeExists(`${this.root}/${rel}`);
+  }
+
+  /** Same probe for a full rclone path (used when trash lives outside the root). */
+  async existsFullPath(path: string): Promise<boolean | null> {
+    return this.probeExists(path);
+  }
+
+  private async probeExists(path: string): Promise<boolean | null> {
     const args = [
       ...this.confArgs(),
       "lsl",
       ...this.extraArgs("lsl"),
-      `${this.root}/${rel}`,
+      path,
     ];
     const proc = spawnBinary(this.bin, args, {
       stdout: "pipe",
@@ -1238,8 +1245,13 @@ export class Rclone {
   async moveToRel(srcRel: string, dstRel: string, ref: RcloneRef): Promise<Outcome> {
     assertSafeRel(srcRel);
     assertSafeRel(dstRel);
+    return this.moveToPath(`${this.root}/${srcRel}`, `${this.root}/${dstRel}`, ref);
+  }
+
+  /** Move between full rclone paths; callers build them from safe relative paths. */
+  async moveToPath(src: string, dst: string, ref: RcloneRef): Promise<Outcome> {
     return this.streamTransfer(
-      ["moveto", `${this.root}/${srcRel}`, `${this.root}/${dstRel}`],
+      ["moveto", src, dst],
       ref,
       undefined,
       this.extraArgs("moveto"),
@@ -1264,7 +1276,21 @@ export class Rclone {
     kill: () => void;
   }> {
     assertSafeRel(rel);
-    const args = [...this.confArgs(), "cat", `${this.root}/${rel}`];
+    return this.openCatFull(`${this.root}/${rel}`, range);
+  }
+
+  /** Same stream for a full rclone path (used for trashed archives). */
+  async openCatFull(
+    path: string,
+    range?: { offset: number; count: number },
+  ): Promise<{
+    stdout: ReadableStream;
+    exited: Promise<number>;
+    stderr: Promise<string>;
+    command: string;
+    kill: () => void;
+  }> {
+    const args = [...this.confArgs(), "cat", path];
     if (range) {
       args.push("--offset", String(range.offset), "--count", String(range.count));
     }
@@ -1299,11 +1325,20 @@ export class Rclone {
     rel: string,
   ): Promise<{ size: number; modTime?: string } | null> {
     assertSafeRel(rel);
+    return this.probeStat(`${this.root}/${rel}`);
+  }
+
+  /** Same metadata probe for a full rclone path. */
+  async statFileFull(path: string): Promise<{ size: number; modTime?: string } | null> {
+    return this.probeStat(path);
+  }
+
+  private async probeStat(path: string): Promise<{ size: number; modTime?: string } | null> {
     const args = [
       ...this.confArgs(),
       "lsjson",
       ...this.extraArgs("lsjson"),
-      `${this.root}/${rel}`,
+      path,
     ];
     const proc = spawnBinary(this.bin, args, {
       stdout: "pipe",

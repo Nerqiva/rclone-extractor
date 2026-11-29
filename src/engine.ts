@@ -24,7 +24,9 @@ import {
   describeArchiveStats,
   stem,
   isSafeRel,
-  parseTrashSubdir,
+  parseTrashDir,
+  trashArchivePath,
+  trashDirRel,
   isRclonexFormat,
   archiveFamily,
   archiveVolumeOf,
@@ -223,20 +225,21 @@ export async function performPasswordMove(
       level: "err",
     };
   }
-  const trash = parseTrashSubdir((await getSetting("trash_subdir", TRASH)) ?? TRASH);
-  if (!trash) {
-    return { kind: "rejected", message: "trash_subdir is invalid.", level: "err" };
+  const trashSpec = parseTrashDir((await getSetting("trash_dir", TRASH)) ?? TRASH);
+  if (!trashSpec) {
+    return { kind: "rejected", message: "trash_dir is invalid.", level: "err" };
   }
   const ref = { scope: "archive" as const, refId: id, kind: "extract" as const };
   const rc = await Rclone.fromSettings();
   const pairs = rels.map((r) => {
-    const trashRel = normalizeRel(`${trash}/${r}`);
-    return del ? { src: r, dest: trashRel } : { src: trashRel, dest: r };
+    const inTrash = trashArchivePath(trashSpec, r, rc.root);
+    const inRoot = `${rc.root}/${r}`;
+    return del ? { src: inRoot, dest: inTrash } : { src: inTrash, dest: inRoot };
   });
   if (!del) {
     const absent = [];
     for (const p of pairs) {
-      if ((await rc.existsPath(p.src)) === false) absent.push(p);
+      if ((await rc.existsFullPath(p.src)) === false) absent.push(p);
     }
     if (absent.length === pairs.length) {
       // Every trash copy is gone; the row can never be restored. Drop it only
@@ -255,7 +258,7 @@ export async function performPasswordMove(
   }
   const pending: typeof pairs = [];
   for (const p of pairs) {
-    if (await rc.existsPath(p.dest)) {
+    if (await rc.existsFullPath(p.dest)) {
       return {
         kind: "rejected",
         message: del
@@ -268,7 +271,7 @@ export async function performPasswordMove(
   }
   const moved: typeof pairs = [];
   for (const p of pending) {
-    const res = await rc.moveToRel(p.src, p.dest, ref);
+    const res = await rc.moveToPath(p.src, p.dest, ref);
     if (res.code !== 0) {
       const detail =
         (res.tail || []).slice(-1)[0] ?? res.stderr.trim().split("\n").pop() ?? "unknown error";
@@ -276,7 +279,7 @@ export async function performPasswordMove(
       const rollback = [...moved].reverse();
       let rollbackFailed = false;
       for (const done of rollback) {
-        const back = await rc.moveToRel(done.dest, done.src, ref);
+        const back = await rc.moveToPath(done.dest, done.src, ref);
         if (back.code !== 0) rollbackFailed = true;
       }
       return {
@@ -660,7 +663,8 @@ async function settleArchiveIfInTrash(
   archiveId: number,
   rels: string[],
   rc: Rclone,
-  trash: string,
+  trash: TrashDirSpec,
+  scanRoot: string,
   logLine: string,
 ): Promise<boolean> {
   if (rels.length === 0) return false;
@@ -668,7 +672,9 @@ async function settleArchiveIfInTrash(
     if (!isSafeRel(rel)) return false;
     try {
       if ((await rc.existsPath(rel)) !== false) return false;
-      if ((await rc.existsPath(`${trash}/${rel}`)) !== true) return false;
+      if ((await rc.existsFullPath(trashArchivePath(trash, rel, scanRoot))) !== true) {
+        return false;
+      }
     } catch {
       return false;
     }
@@ -699,14 +705,15 @@ async function settleTrashMovedArchives(ids: number[]): Promise<number> {
     parts: string;
     run_trash: string | null;
   }>(
-    `SELECT a.id, a.path, a.parts, r.trash_subdir AS run_trash
+    `SELECT a.id, a.path, a.parts, r.trash_dir AS run_trash
      FROM archives a LEFT JOIN runs r ON r.id = a.last_run_id
      WHERE a.status='extracting' AND a.id IN (${ph})`,
     ids,
   );
   if (rows.length === 0) return 0;
   // Legacy runs have no stored value; those fall back to the current setting.
-  const fallback = parseTrashSubdir((await getSetting("trash_subdir", TRASH)) ?? TRASH);
+  const fallback = parseTrashDir((await getSetting("trash_dir", TRASH)) ?? TRASH);
+  const scanRoot = (await getSetting("scan_root", "")) ?? "";
   let rc: Rclone;
   try {
     rc = await Rclone.fromSettings();
@@ -715,7 +722,7 @@ async function settleTrashMovedArchives(ids: number[]): Promise<number> {
   }
   let settled = 0;
   for (const row of rows) {
-    const trash = parseTrashSubdir(row.run_trash ?? "") ?? fallback;
+    const trash = parseTrashDir(row.run_trash ?? "") ?? fallback;
     if (!trash) continue;
     if (
       await settleArchiveIfInTrash(
@@ -723,6 +730,7 @@ async function settleTrashMovedArchives(ids: number[]): Promise<number> {
         [String(row.path), ...parseArchiveParts(row.parts)],
         rc,
         trash,
+        scanRoot,
         "recovered: archive was already moved to trash; finalized as done",
       )
     ) {
@@ -897,10 +905,10 @@ async function runEngineBody(): Promise<void> {
   engineState.currentScanRoot = scanRoot;
   // Validate tmp_dir up front so misconfiguration fails fast instead of
   // producing a half-extracted archive outside the expected tree.
-  const trashRaw = cfg["trash_subdir"] ?? TRASH;
-  const trashSubdirValidated = parseTrashSubdir(trashRaw);
-  const tmpSettings = trashSubdirValidated
-    ? await loadTmpDirSettings(trashSubdirValidated, cfg)
+  const trashRaw = cfg["trash_dir"] ?? TRASH;
+  const trashDirValidated = parseTrashDir(trashRaw);
+  const tmpSettings = trashDirValidated
+    ? await loadTmpDirSettings(trashDirValidated, cfg)
     : null;
   const tmpSpec = tmpSettings?.spec ?? null;
 
@@ -990,13 +998,13 @@ async function runEngineBody(): Promise<void> {
   };
 
   // Create the run row and logger up front so even a pre-flight failure
-  // (missing scan_root, bad trash_subdir/tmp_dir) persists with a code and
+  // (missing scan_root, bad trash_dir/tmp_dir) persists with a code and
   // shows up on the Logs page after a reload.
   const startedAt = now();
   try {
     runRowId = await store.insertReturningId(
-      "INSERT INTO runs(started_at, total, trash_subdir) VALUES(?, 0, ?)",
-      [startedAt, trashSubdirValidated ?? ""],
+      "INSERT INTO runs(started_at, total, trash_dir) VALUES(?, 0, ?)",
+      [startedAt, trashDirValidated?.value ?? ""],
     );
   } catch (e) {
     // The database is unreachable; nothing can be persisted. Surface
@@ -1021,8 +1029,8 @@ async function runEngineBody(): Promise<void> {
     await abortWithError("no_scan_root", "scan_root not set");
     return;
   }
-  if (!trashSubdirValidated) {
-    await abortWithError("invalid_trash_subdir", `trash_subdir is invalid: ${trashRaw}`);
+  if (!trashDirValidated) {
+    await abortWithError("invalid_trash_dir", `trash_dir is invalid: ${trashRaw}`);
     return;
   }
   if (!tmpSpec) {
@@ -1169,8 +1177,7 @@ async function runEngineBody(): Promise<void> {
       );
     }
     const autoSkipKnown = (cfg["auto_skip_known"] ?? "1") === "1";
-    const trashSubdir = trashSubdirValidated;
-    const trashDir = normalizeRel(trashSubdir);
+    const trashDir = trashDirRel(trashDirValidated, scanRoot);
     const reuseEnabled = (cfg["reuse_scan"] ?? "0") === "1";
     const cacheKey = cfg["scan_cache_key"] ?? "";
     const cacheState = cfg["scan_cache_state"] ?? "incomplete";
@@ -1226,9 +1233,9 @@ async function runEngineBody(): Promise<void> {
         skippedUnsafe++;
         return;
       }
-      // Archives already sitting in the trash subdir are not queued again;
+      // Archives already sitting in the trash dir are not queued again;
       // otherwise a done path there would be re-queued on every run.
-      if (isTrashPath(rel, trashSubdir)) return;
+      if (isTrashPath(rel, trashDirValidated, scanRoot)) return;
       // Archives outside the configured size window are ignored entirely:
       // never queued, not stored, and re-evaluated on the next run.
       if (maxArchiveSize > 0 && size > maxArchiveSize) {
@@ -1284,7 +1291,7 @@ async function runEngineBody(): Promise<void> {
         // The snapshot was validated when captured; re-check it here because
         // safety and size settings may have changed since that scan.
         if (!isSafeRel(row.path)) continue;
-        if (isTrashPath(row.path, trashSubdir)) continue;
+        if (isTrashPath(row.path, trashDirValidated, scanRoot)) continue;
         if (maxArchiveSize > 0 && row.size > maxArchiveSize) continue;
         if (minArchiveSize > 0 && row.size < minArchiveSize) continue;
         // Companion volumes are attached to their first volume below.
@@ -1403,7 +1410,7 @@ async function runEngineBody(): Promise<void> {
     setActivity("Building queue");
     const sortBy = (cfg["sort_by"] ?? "path") === "size" ? "size" : "path";
     const sortDir = (cfg["sort_dir"] ?? "asc") === "desc" ? "DESC" : "ASC";
-    // Exclude pre-existing queued rows that live in the trash subdir (e.g.
+    // Exclude pre-existing queued rows that live in the trash dir (e.g.
     // enqueued by an older version), so they are never processed.
     // Archives outside the configured size window that were queued before the
     // limits were set stay queued but are not selected; relaxing the limit
@@ -1865,7 +1872,7 @@ async function runEngineBody(): Promise<void> {
               () =>
                 rc.trash(
                   [rel, ...job.parts],
-                  trashSubdir,
+                  trashDirValidated,
                   ref,
                   statsTracker(runRowId, job),
                 ),
@@ -1915,7 +1922,8 @@ async function runEngineBody(): Promise<void> {
             row.id,
             [rel, ...job.parts],
             rc,
-            trashSubdir,
+            trashDirValidated,
+            scanRoot,
             "archive already in trash; finalized as done",
           );
           if (!settledInTrash) {

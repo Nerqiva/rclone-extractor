@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import { parseTrashDir } from "../src/archive";
 import {
   parseTmpDir,
   tmpRootPath,
@@ -15,68 +16,76 @@ import {
 
 const ROOT = "remote:bucket";
 const TRASH = "trash";
+const TD = (value: string) => parseTrashDir(value)!;
 
 test("default relative value is accepted", () => {
-  const spec = parseTmpDir(TMP_DIR, ROOT, TRASH);
+  const spec = parseTmpDir(TMP_DIR, ROOT, TD(TRASH));
   expect(spec).toEqual({ kind: "relative", value: ".Rclone-Extractor-tmp" });
 });
 
 test("nested relative value is accepted and normalized", () => {
-  expect(parseTmpDir("tmp/deep/work/", ROOT, TRASH)).toEqual({
+  expect(parseTmpDir("tmp/deep/work/", ROOT, TD(TRASH))).toEqual({
     kind: "relative",
     value: "tmp/deep/work",
   });
-  expect(parseTmpDir("./tmp", ROOT, TRASH)).toEqual({ kind: "relative", value: "tmp" });
+  expect(parseTmpDir("./tmp", ROOT, TD(TRASH))).toEqual({ kind: "relative", value: "tmp" });
 });
 
 test("absolute remote path is preserved", () => {
-  expect(parseTmpDir("myremote:path/to/tmp", ROOT, TRASH)).toEqual({
+  expect(parseTmpDir("myremote:path/to/tmp", ROOT, TD(TRASH))).toEqual({
     kind: "absolute",
     value: "myremote:path/to/tmp",
   });
   // A bare remote ("remote:") names the root of the remote: using it as a
   // temp dir would put scratch data at the top level of the remote, so it
   // is refused.
-  expect(parseTmpDir("remote:", ROOT, TRASH)).toBeNull();
+  expect(parseTmpDir("remote:", ROOT, TD(TRASH))).toBeNull();
 });
 
 test("absolute local path is preserved", () => {
-  expect(parseTmpDir("/mnt/nas/tmp", ROOT, TRASH)).toEqual({
+  expect(parseTmpDir("/mnt/nas/tmp", ROOT, TD(TRASH))).toEqual({
     kind: "absolute",
     value: "/mnt/nas/tmp",
   });
-  expect(parseTmpDir("/", ROOT, TRASH)).toBeNull();
+  expect(parseTmpDir("/", ROOT, TD(TRASH))).toBeNull();
 });
 
 test("absolute tmp overlapping the scan root is refused", () => {
   // With a local scan root, an absolute temp dir that contains or equals
   // the scan root (or its trash dir) is refused.
-  expect(parseTmpDir("/", "/data/scan", "trash")).toBeNull();
-  expect(parseTmpDir("/data", "/data/scan", "trash")).toBeNull();
-  expect(parseTmpDir("/data/scan", "/data/scan", "trash")).toBeNull();
-  expect(parseTmpDir("/data/scan/tmp", "/data/scan", "trash")).toBeNull();
-  expect(parseTmpDir("/data/scan-trash", "/data/scan", "trash")).not.toBeNull();
-  expect(parseTmpDir("/data/tmp", "/data/scan", "trash")).not.toBeNull();
+  expect(parseTmpDir("/", "/data/scan", TD(TRASH))).toBeNull();
+  expect(parseTmpDir("/data", "/data/scan", TD(TRASH))).toBeNull();
+  expect(parseTmpDir("/data/scan", "/data/scan", TD(TRASH))).toBeNull();
+  expect(parseTmpDir("/data/scan/tmp", "/data/scan", TD(TRASH))).toBeNull();
+  expect(parseTmpDir("/data/scan-trash", "/data/scan", TD(TRASH))).not.toBeNull();
+  expect(parseTmpDir("/data/tmp", "/data/scan", TD(TRASH))).not.toBeNull();
 });
 
 test("empty values are rejected (caller falls back to default)", () => {
-  expect(parseTmpDir("", ROOT, TRASH)).toBeNull();
-  expect(parseTmpDir("   ", ROOT, TRASH)).toBeNull();
+  expect(parseTmpDir("", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir("   ", ROOT, TD(TRASH))).toBeNull();
 });
 
 test("dot segments are rejected", () => {
-  expect(parseTmpDir(".", ROOT, TRASH)).toBeNull();
-  expect(parseTmpDir("a/./b", ROOT, TRASH)).toBeNull();
-  expect(parseTmpDir("..", ROOT, TRASH)).toBeNull();
-  expect(parseTmpDir("a/../../b", ROOT, TRASH)).toBeNull();
+  expect(parseTmpDir(".", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir("a/./b", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir("..", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir("a/../../b", ROOT, TD(TRASH))).toBeNull();
 });
 
 test("refusing to overlap the scan root or the trash dir", () => {
-  expect(parseTmpDir("remote:bucket", ROOT, TRASH)).toBeNull();
-  expect(parseTmpDir(TRASH, ROOT, TRASH)).toBeNull();
-  expect(parseTmpDir("trash/archives", ROOT, TRASH)).toBeNull();
-  expect(parseTmpDir("trash/subdir", ROOT, "trash/subdir")).toBeNull();
-  expect(parseTmpDir("tmp", ROOT, TRASH)).not.toBeNull();
+  expect(parseTmpDir("remote:bucket", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir(TRASH, ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir("trash/archives", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir("trash/subdir", ROOT, TD("trash/subdir"))).toBeNull();
+  expect(parseTmpDir("tmp", ROOT, TD(TRASH))).not.toBeNull();
+});
+
+test("absolute trash dir under the root is protected", () => {
+  const absTrash = TD("remote:bucket/.Trash");
+  expect(parseTmpDir(".Trash", ROOT, absTrash)).toBeNull();
+  expect(parseTmpDir("remote:bucket/.Trash/tmp", ROOT, absTrash)).toBeNull();
+  expect(parseTmpDir("tmp", ROOT, absTrash)).not.toBeNull();
 });
 
 test("tmpRootPath resolves relative paths against the root", () => {

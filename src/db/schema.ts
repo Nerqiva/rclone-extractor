@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS runs(
   last_archive TEXT,
   last_command TEXT,
   last_touch_at TEXT,
-  trash_subdir TEXT
+  trash_dir TEXT
 );
 
 CREATE TABLE IF NOT EXISTS log_lines(
@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS runs(
   last_archive TEXT,
   last_command TEXT,
   last_touch_at TEXT,
-  trash_subdir TEXT
+  trash_dir TEXT
 );
 
 CREATE TABLE IF NOT EXISTS log_lines(

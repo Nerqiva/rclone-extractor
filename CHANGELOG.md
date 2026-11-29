@@ -70,6 +70,17 @@ to `main`.
   and disabled reuse fall back to a fresh scan.
 
 ### Changed
+- **Trash location is `trash_dir` and accepts remote paths.** The setting,
+  per-run database column, error code and internal identifiers were renamed
+  from `trash_subdir` to `trash_dir`; existing settings and run rows migrate
+  automatically, and backup imports still accept the old key. A relative value
+  stays inside the scan root, while `remote:path`, an absolute remote path or
+  `/abs/local/path` is used as-is with the archive path appended. Listing
+  exclusions, crash recovery, restore/download and password moves all use the
+  same resolved path.
+- **Info tooltips match the labels they explain.** The circled `i` now uses the
+  muted label color instead of white/blue, and the Scan root, Rate and ETA
+  tips sit beside their names in the Progress details rather than their values.
 - **Multivolume sets are handled as one archive.** Companion volumes are now kept in the scan listing and attached to the queued first volume (`part1.rar`, `name.rar` with `.r00…`, or `.7z.001`). Job cards and archive log rows show a small `N parts` marker, extraction still reads only the first volume, and all parts are moved to trash together. Crash recovery finalizes a set as done only when every part is already in trash. `tests/multivolume.test.ts` and `tests/multivolume-recovery.test.ts` cover grouping, trash moves, badges and recovery.
 - **Password Delete/Restore now moves a whole volume set.** Every part is checked before the move, so a destination conflict or a missing trash part rejects the whole set. If a part fails mid-move, the parts already moved are rolled back and the archive keeps its status.
 - **Scan listing asks for `--fast-list`.** This can cut listing transactions on

@@ -392,17 +392,17 @@ export async function progressPanel(): Promise<string> {
 
     <dl class="detail-grid">
       <div>
-        <dt>Scan root</dt>
-        <dd>${esc(s.scanRoot || "—")} ${info("rclone remote or local path this app scans.", "Scan root")}</dd>
+        <dt>Scan root ${info("rclone remote or local path this app scans.", "Scan root")}</dt>
+        <dd>${esc(s.scanRoot || "—")}</dd>
       </div>
       <div>
-        <dt>Rate</dt>
-        <dd>${esc(rateLabel(processed, elapsedMs))} ${info("Archives processed per minute (done + failed + skipped).", "Rate")}</dd>
+        <dt>Rate ${info("Archives processed per minute (done + failed + skipped).", "Rate")}</dt>
+        <dd>${esc(rateLabel(processed, elapsedMs))}</dd>
       </div>
       ${s.running
         ? `<div>
-        <dt>ETA</dt>
-        <dd>${esc(etaLabel(processed, s.total, elapsedMs))} ${info("Estimated time to finish the remaining queue.", "ETA")}</dd>
+        <dt>ETA ${info("Estimated time to finish the remaining queue.", "ETA")}</dt>
+        <dd>${esc(etaLabel(processed, s.total, elapsedMs))}</dd>
       </div>`
         : ""}
     </dl>

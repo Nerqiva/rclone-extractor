@@ -62,6 +62,15 @@ test("unknown setting keys are ignored and known strings are restored", async ()
   ).toBeNull();
 });
 
+test("old trash_subdir backups restore into trash_dir", async () => {
+  const res = await postImport({ trash_subdir: "legacy-trash" });
+  expect(res.status).toBe(200);
+  expect(await db.getSetting("trash_dir")).toBe("legacy-trash");
+  expect(
+    await db.store.get1("SELECT value FROM settings WHERE key='trash_subdir'"),
+  ).toBeNull();
+});
+
 test("non-string setting values are rejected before any write", async () => {
   const res = await postImport({ concurrency: 4 });
   expect(res.status).toBe(400);

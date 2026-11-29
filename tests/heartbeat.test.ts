@@ -39,7 +39,7 @@ beforeAll(async () => {
   store = db.store;
   await db.initDb();
   await db.setSetting("scan_root", scanRoot);
-  await db.setSetting("trash_subdir", "trash");
+  await db.setSetting("trash_dir", "trash");
   recoverStale = (await import("../src/engine")).recoverStale;
 });
 

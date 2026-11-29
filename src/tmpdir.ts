@@ -1,3 +1,10 @@
+import {
+  isAbsoluteRemotePath,
+  trashDirFull,
+  trashDirRel,
+  type TrashDirSpec,
+} from "./archive";
+
 export const TMP_DIR = ".Rclone-Extractor-tmp";
 
 /** Matches app-owned run directories inside TMP_DIR; everything else is left alone. */
@@ -13,16 +20,6 @@ export type TmpDirSpec =
   | { kind: "relative"; value: string } // resolved against the scan root
   | { kind: "absolute"; value: string }; // remote:path/to/tmp or /abs/local/tmp
 
-/** True for `/abs/local/path` or `remote:path/to` (a remote name before the first slash, or a bare `remote:`). */
-export function isAbsoluteTmpPath(raw: string): boolean {
-  const s = raw.trim();
-  if (s.startsWith("/")) return true;
-  const colon = s.indexOf(":");
-  if (colon === -1) return false;
-  const slash = s.indexOf("/");
-  return slash === -1 || colon < slash;
-}
-
 function norm(p: string): string {
   return p.trim().replace(/^\.\//, "").replace(/\/+$/, "");
 }
@@ -35,7 +32,7 @@ function norm(p: string): string {
 export function parseTmpDir(
   raw: string,
   scanRoot: string,
-  trashSubdir: string,
+  trashDir: TrashDirSpec,
 ): TmpDirSpec | null {
   const trimmed = norm(raw);
   if (!trimmed) return null;
@@ -45,12 +42,12 @@ export function parseTmpDir(
   if (trimmed.includes("..")) return null;
   if (trimmed.includes("\0")) return null;
 
-  const absolute = isAbsoluteTmpPath(trimmed);
+  const absolute = isAbsoluteRemotePath(trimmed);
   if (!absolute && !/^[A-Za-z0-9._/-]+$/.test(trimmed)) return null;
 
   const scan = norm(scanRoot);
-  const trash = norm(trashSubdir);
-  const trashFull = scan && trash ? `${scan}/${trash}` : trash;
+  const trashFull = norm(trashDirFull(trashDir, scan));
+  const trashRel = trashDirRel(trashDir, scan);
   const absTmp = absolute ? trimmed : scan ? `${scan}/${trimmed}` : trimmed;
 
   const overlaps = (a: string, b: string): boolean =>
@@ -60,10 +57,9 @@ export function parseTmpDir(
   // scan-root/trash combo) would let the sweeper eat archives or trashed
   // files. Refuse those; anything nested under trash is also refused.
   if (scan && trimmed === scan) return null;
-  if (trash && trimmed === trash) return null;
-  if (scan && trash && trimmed === `${scan}/${trash}`) return null;
-  if (trash && trimmed.startsWith(`${trash}/`)) return null;
-  if (trash && trash.startsWith(`${trimmed}/`)) return null;
+  if (trashRel && trimmed === trashRel) return null;
+  if (trashRel && trimmed.startsWith(`${trashRel}/`)) return null;
+  if (trashRel && trashRel.startsWith(`${trimmed}/`)) return null;
   // Absolute temp dirs get no promote exclusion from overlapping the scan
   // tree, so they may not overlap scan/trash at all (not even as a parent).
   if (absolute) {

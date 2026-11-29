@@ -242,13 +242,15 @@ async function prepareImportSettings(
   const out: ImportSetting[] = [];
   for (const [key, value] of Object.entries(raw)) {
     if (key === "password") continue; // legacy; login uses APP_PASSWORD only
-    if (!IMPORTABLE_SETTING_KEYS.has(key)) continue;
+    const settingKey = key === "trash_subdir" ? "trash_dir" : key;
+    if (key === "trash_subdir" && out.some((s) => s.key === "trash_dir")) continue;
+    if (!IMPORTABLE_SETTING_KEYS.has(settingKey)) continue;
     if (typeof value !== "string") return `invalid setting ${key}: expected a string`;
     // rclone.conf contains newlines by design; secret keys are exempt here.
-    if (!SECRET_KEYS.has(key) && CONTROL_CHARS.test(value)) {
+    if (!SECRET_KEYS.has(settingKey) && CONTROL_CHARS.test(value)) {
       return `invalid setting ${key}: control characters are not allowed`;
     }
-    out.push({ key, value });
+    out.push({ key: settingKey, value });
   }
 
   // Extra-flag fields are a command boundary: check them the same way the

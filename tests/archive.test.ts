@@ -10,6 +10,8 @@ import {
   classifyArchive,
   archiveFamily,
   namesRelated,
+  parseTrashDir,
+  trashArchivePath,
 } from "../src/archive";
 import { parseArchiveListLine, redactArgs } from "../src/rclone";
 import { isSafeRel } from "../src/archive";
@@ -25,15 +27,42 @@ test("paths", () => {
   expect(stem("dir/a.tar.gz")).toBe("a");
 });
 
-test("isTrashPath excludes only the top-level trash subdir", () => {
-  expect(isTrashPath("trash/a.zip", "trash")).toBe(true);
-  expect(isTrashPath("trash/nested/a.zip", "trash")).toBe(true);
-  expect(isTrashPath("trash/a.zip", "trash/")).toBe(true);
-  expect(isTrashPath("trashy/a.zip", "trash")).toBe(false);
-  expect(isTrashPath("./trash/a.zip", "trash")).toBe(true);
-  expect(isTrashPath("a/trash/b.zip", "trash")).toBe(false);
-  expect(isTrashPath("archive/trash/b.zip", "archive/trash")).toBe(true);
-  expect(isTrashPath("a.zip", "")).toBe(false);
+const TD = (value: string) => parseTrashDir(value)!;
+
+test("trash_dir accepts relative and rclone paths, rejects unsafe ones", () => {
+  expect(TD(".Trash")).toEqual({ kind: "relative", value: ".Trash" });
+  expect(TD("a/b/")).toEqual({ kind: "relative", value: "a/b" });
+  expect(TD("remote:trash")).toEqual({ kind: "absolute", value: "remote:trash" });
+  expect(TD("/mnt/trash")).toEqual({ kind: "absolute", value: "/mnt/trash" });
+  expect(parseTrashDir("")).toBeNull();
+  expect(TD("remote:")).toEqual({ kind: "absolute", value: "remote:" });
+  expect(parseTrashDir("a/../b")).toBeNull();
+  expect(parseTrashDir("a\\b")).toBeNull();
+});
+
+test("trashArchivePath builds the full rclone destination", () => {
+  expect(trashArchivePath(TD(".Trash"), "dir/a.zip", "remote:bucket")).toBe(
+    "remote:bucket/.Trash/dir/a.zip",
+  );
+  expect(trashArchivePath(TD("remote:/Trash"), "dir/a.zip", "remote:bucket")).toBe(
+    "remote:/Trash/dir/a.zip",
+  );
+  expect(trashArchivePath(TD("remote:"), "dir/a.zip", "remote:bucket")).toBe(
+    "remote:/dir/a.zip",
+  );
+});
+
+test("isTrashPath excludes only the top-level trash dir", () => {
+  expect(isTrashPath("trash/a.zip", TD("trash"))).toBe(true);
+  expect(isTrashPath("trash/nested/a.zip", TD("trash"))).toBe(true);
+  expect(isTrashPath("trash/a.zip", TD("trash/"))).toBe(true);
+  expect(isTrashPath("trashy/a.zip", TD("trash"))).toBe(false);
+  expect(isTrashPath("./trash/a.zip", TD("trash"))).toBe(true);
+  expect(isTrashPath("a/trash/b.zip", TD("trash"))).toBe(false);
+  expect(isTrashPath("archive/trash/b.zip", TD("archive/trash"))).toBe(true);
+  expect(isTrashPath("a.zip", { kind: "relative", value: "" })).toBe(false);
+  expect(isTrashPath("trash/a.zip", TD("remote:bucket/trash"), "remote:bucket")).toBe(true);
+  expect(isTrashPath("trash/a.zip", TD("other:trash"), "remote:bucket")).toBe(false);
 });
 
 test("normalizeRel trims prefixes/suffixes and escapeLike escapes LIKE metacharacters", () => {

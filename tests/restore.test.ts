@@ -69,7 +69,7 @@ beforeAll(async () => {
   const scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
   await setSetting("scan_root", scanRoot);
-  await setSetting("trash_subdir", "trash");
+  await setSetting("trash_dir", "trash");
   performPasswordMove = (await import("../src/engine")).performPasswordMove;
 });
 

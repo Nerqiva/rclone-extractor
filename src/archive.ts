@@ -1,6 +1,6 @@
 import { baseNameOf } from "./domain";
 
-/** Default trash subdirectory (override with the trash_subdir setting). */
+/** Default trash directory (override with the trash_dir setting). */
 export const TRASH = ".Trash";
 
 const SUPPORTED = [
@@ -328,19 +328,67 @@ export function isSafeRel(p: string): boolean {
   return true;
 }
 
-/**
- * Validate a trash subdir setting: relative, safe segments, non-empty.
- * Returns the normalized value, or null when unusable.
- */
-export function parseTrashSubdir(raw: string): string | null {
-  const t = normalizeRel(String(raw ?? "").trim());
-  if (!t || t.length > 256 || t.includes("\0")) return null;
-  for (const seg of t.split("/")) {
-    if (!/^[A-Za-z0-9._-]+$/.test(seg) || seg === "." || seg === "..") {
-      return null;
-    }
+/** Where processed archives go: under the scan root, or at an rclone path of its own. */
+export type TrashDirSpec =
+  | { kind: "relative"; value: string }
+  | { kind: "absolute"; value: string };
+
+/** True for `/abs/local/path` or `remote:path/to` (remote name before the first slash, or bare `remote:`). */
+export function isAbsoluteRemotePath(raw: string): boolean {
+  const s = raw.trim();
+  if (s.startsWith("/")) return true;
+  const colon = s.indexOf(":");
+  if (colon === -1) return false;
+  const slash = s.indexOf("/");
+  return slash === -1 || colon < slash;
+}
+
+/** Validate a trash_dir setting: a safe relative path or an rclone remote path. */
+export function parseTrashDir(raw: string): TrashDirSpec | null {
+  const s = String(raw ?? "").trim();
+  if (!s || s.length > 4096 || s.includes("\0")) return null;
+  if (/[\\\x00-\x1f\x7f]/.test(s)) return null;
+  if (s.endsWith(":") && !/^[A-Za-z0-9_-]+:$/.test(s)) return null;
+  if (isAbsoluteRemotePath(s)) {
+    const value = s.replace(/\/+$/, "");
+    return value && value !== "/" ? { kind: "absolute", value } : null;
   }
-  return t;
+  const t = normalizeRel(s);
+  if (!isSafeRel(t)) return null;
+  return { kind: "relative", value: t };
+}
+
+/** Full rclone path of the trash directory for a scan root. */
+export function trashDirFull(spec: TrashDirSpec, scanRoot: string): string {
+  const root = normalizeFull(scanRoot);
+  if (spec.kind === "absolute") return normalizeFull(spec.value);
+  return root ? `${root}/${spec.value}` : spec.value;
+}
+
+/** Normalize a full rclone path without losing its leading `/`. */
+function normalizeFull(p: string): string {
+  return p.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+/** Trash path relative to scan_root, or "" when it lives outside the root. */
+export function trashDirRel(spec: TrashDirSpec, scanRoot: string): string {
+  if (spec.kind === "relative") return normalizeRel(spec.value);
+  const root = normalizeFull(scanRoot);
+  const full = normalizeFull(spec.value);
+  if (!root || !full.startsWith(`${root}/`)) return "";
+  return full.slice(root.length + 1);
+}
+
+/** Full rclone path of one archive inside the trash directory. */
+export function trashArchivePath(
+  spec: TrashDirSpec,
+  rel: string,
+  scanRoot: string,
+): string {
+  if (!isSafeRel(rel)) {
+    throw new Error(`unsafe archive path refused: ${JSON.stringify(rel)}`);
+  }
+  return `${trashDirFull(spec, scanRoot)}/${rel}`;
 }
 
 /** Escape `\`, `%`, and `_` so `value` can be used inside a SQL LIKE pattern. */
@@ -349,14 +397,23 @@ export function escapeLike(value: string): string {
 }
 
 /**
- * True when `rel` lives inside the trash subdir. The trash root is the
- * top-level `<trash_subdir>/` under scan_root, so `trashy/x.zip` and
- * `a/trash/x.zip` are not excluded, while `trash/x.zip` is.
+ * True when a root-relative `rel` lives inside the trash dir. A trash dir
+ * outside the scan root cannot appear in the listing, so it excludes nothing.
  */
-export function isTrashPath(rel: string, trashSubdir: string): boolean {
-  const trash = normalizeRel(trashSubdir);
-  if (!trash) return false;
+export function isTrashPath(
+  rel: string,
+  trashDir: TrashDirSpec,
+  scanRoot = "",
+): boolean {
   const p = normalizeRel(rel);
+  if (!p) return false;
+  if (trashDir.kind === "absolute") {
+    const trash = trashDirRel(trashDir, scanRoot);
+    if (!trash) return false;
+    return p === trash || p.startsWith(`${trash}/`);
+  }
+  const trash = normalizeRel(trashDir.value);
+  if (!trash) return false;
   return p === trash || p.startsWith(`${trash}/`);
 }
 

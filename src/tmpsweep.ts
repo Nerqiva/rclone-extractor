@@ -4,7 +4,7 @@ import {
   TMP_DIR,
   type TmpDirSpec,
 } from "./tmpdir";
-import { TRASH } from "./archive";
+import { parseTrashDir, TRASH, type TrashDirSpec } from "./archive";
 
 export type TmpDirSettings = {
   scanRoot: string;
@@ -13,14 +13,15 @@ export type TmpDirSettings = {
 };
 
 export async function loadTmpDirSettings(
-  trashSubdir?: string,
+  trashDir?: TrashDirSpec,
   settings?: Record<string, string>,
 ): Promise<TmpDirSettings> {
   const scanRoot = settings?.["scan_root"] ?? ((await getSetting("scan_root", "")) ?? "");
   const trash =
-    trashSubdir ??
-    settings?.["trash_subdir"] ??
-    ((await getSetting("trash_subdir", TRASH)) ?? TRASH);
+    trashDir ??
+    parseTrashDir(settings?.["trash_dir"] ?? "") ??
+    parseTrashDir((await getSetting("trash_dir", TRASH)) ?? TRASH) ??
+    parseTrashDir(TRASH)!;
   const raw = (settings?.["tmp_dir"] ?? ((await getSetting("tmp_dir", TMP_DIR)) ?? TMP_DIR)).trim();
   const spec = raw
     ? parseTmpDir(raw, scanRoot, trash)

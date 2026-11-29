@@ -465,6 +465,15 @@ test("config Save writes the settings and returns a saved fragment and toast", a
   expect(body).toContain('value="buttons/saved-root"');
 });
 
+test("config Save accepts an rclone remote path as trash_dir", async () => {
+  const form = new FormData();
+  form.append("trash_dir", "archive:Trash");
+  const res = await app.request("/config", { method: "POST", body: form });
+  expect(res.status).toBe(200);
+  expect(await res.text()).toContain("Saved.");
+  expect(await db.getSetting("trash_dir")).toBe("archive:Trash");
+});
+
 test("Backup download returns a JSON attachment and omits secrets unless ticked", async () => {
   const conf = "[buttons]\ntype = sftp\nhost = example.test\n";
   await db.setSetting("rclone_conf", conf);

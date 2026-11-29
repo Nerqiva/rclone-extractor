@@ -305,9 +305,9 @@ export async function configForm(note = ""): Promise<string> {
     ) +
     settingRow(
       "Trash folder",
-      s.trash_subdir ?? TRASH,
-      `<label class="field"><input type="text" name="trash_subdir" value="${esc(s.trash_subdir ?? TRASH)}" aria-label="Trash folder"></label>`,
-      { key: "trash_subdir", desc: "Folder processed archives are moved to." },
+      s.trash_dir ?? TRASH,
+      `<label class="field"><input type="text" name="trash_dir" value="${esc(s.trash_dir ?? TRASH)}" aria-label="Trash folder"></label>`,
+      { key: "trash_dir", desc: "Where processed archives are moved. A relative path stays inside the scan root; a remote path such as remote:Trash is used as-is." },
     ),
   )}
   ${section(

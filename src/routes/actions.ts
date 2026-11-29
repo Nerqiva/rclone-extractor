@@ -20,7 +20,7 @@ import { normalizeRcloneConf } from "../rcloneconf";
 import { Rclone, pendingRcloneConfNotice, syncConfWorkingCopy } from "../rclone";
 import { parseTmpDir, tmpRootPath, TMP_DIR } from "../tmpdir";
 import { loadTmpDirSettings } from "../tmpsweep";
-import { parseTrashSubdir, TRASH } from "../archive";
+import { parseTrashDir, TRASH } from "../archive";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { controlsFragment, configForm, queueSkipButton } from "../views";
 import { progressPanel } from "./dashboard";
@@ -172,7 +172,7 @@ const SETTING_KEYS = [
   "max_archive_size",
   "sort_by",
   "sort_dir",
-  "trash_subdir",
+  "trash_dir",
   "tmp_dir",
 ];
 
@@ -219,24 +219,25 @@ actions.post("/config", async (c) => {
   const scanRootNew = form.get("scan_root") !== null
     ? String(form.get("scan_root"))
     : ((await getSetting("scan_root", "")) ?? "");
-  const trashRawValue = form.get("trash_subdir") !== null
-    ? String(form.get("trash_subdir"))
-    : ((await getSetting("trash_subdir", TRASH)) ?? TRASH);
-  let trashStored: string | undefined;
-  if (form.get("trash_subdir") !== null) {
-    const parsedTrash = parseTrashSubdir(trashRawValue);
+  const trashRawValue = form.get("trash_dir") !== null
+    ? String(form.get("trash_dir"))
+    : ((await getSetting("trash_dir", TRASH)) ?? TRASH);
+  let trashSpec: ReturnType<typeof parseTrashDir> | undefined;
+  if (form.get("trash_dir") !== null) {
+    const parsedTrash = parseTrashDir(trashRawValue);
     if (!parsedTrash) {
       return c.html(
         await configForm(
-          `<p class="note err">trash_subdir is not a usable relative path (no absolute paths, &quot;..&quot; or empty/special segments).</p>`,
+          `<p class="note err">trash_dir is not a usable path (no &quot;..&quot;, control characters or bare remote names).</p>`,
         ),
         200,
-        toastTriggerHeaders("trash_subdir is not usable", "err"),
+        toastTriggerHeaders("trash_dir is not usable", "err"),
       );
     }
-    trashStored = parsedTrash;
+    trashSpec = parsedTrash;
   }
-  const trashNew = trashStored ?? trashRawValue;
+  const trashNew =
+    trashSpec ?? parseTrashDir(trashRawValue) ?? parseTrashDir(TRASH)!;
   let storedTmpDir: string | undefined;
   const tmpRaw = form.get("tmp_dir") === null ? undefined : String(form.get("tmp_dir") ?? "").trim();
   if (tmpRaw !== undefined) {
@@ -403,14 +404,14 @@ actions.post("/config", async (c) => {
   for (const key of SETTING_KEYS) {
     if (key === "rclone_conf") continue;
     if (key === "tmp_dir") continue; // stored normalized below
-    if (key === "trash_subdir") continue; // stored normalized below
+    if (key === "trash_dir") continue; // stored normalized below
     if (key === "max_archive_size") continue; // stored normalized below (bytes)
     if (key === "concurrency") continue; // stored normalized below
     if (key === "retry_cooldown_seconds") continue; // stored normalized below
     const value = form.get(key);
     if (value !== null) await setSetting(key, String(value));
   }
-  if (trashStored !== undefined) await setSetting("trash_subdir", trashStored);
+  if (trashSpec !== undefined) await setSetting("trash_dir", trashSpec.value);
   if (storedTmpDir !== undefined) await setSetting("tmp_dir", storedTmpDir);
   if (maxArchiveSizeStored !== undefined) {
     await setSetting("max_archive_size", maxArchiveSizeStored);

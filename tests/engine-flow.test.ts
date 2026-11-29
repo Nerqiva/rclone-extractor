@@ -12,7 +12,7 @@ let getSetting: typeof import("../src/db").getSetting;
 let setSetting: typeof import("../src/db").setSetting;
 let readAll: typeof import("../src/log").readAll;
 
-// This suite asserts trash-exclusion behavior, so pin the trash subdir.
+// This suite asserts trash-exclusion behavior, so pin the trash dir.
 const TRASH = "trash";
 
 beforeAll(async () => {
@@ -75,7 +75,7 @@ exit 0
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
   await setSetting("remote_flags", "");
-  await setSetting("trash_subdir", TRASH);
+  await setSetting("trash_dir", TRASH);
 
   const eng = await import("../src/engine");
   runEngine = eng.runEngine;

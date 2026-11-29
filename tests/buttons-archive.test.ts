@@ -73,7 +73,7 @@ beforeAll(async () => {
   store = db.store;
   await db.initDb();
   await db.setSetting("scan_root", join(base, "scan"));
-  await db.setSetting("trash_subdir", "trash");
+  await db.setSetting("trash_dir", "trash");
   await db.setSetting("reuse_scan", "0");
 
   engineState = (await import("../src/engine")).engineState;

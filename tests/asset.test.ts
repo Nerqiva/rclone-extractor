@@ -25,6 +25,7 @@ test("help indicators render an accessible tooltip with escaped text", async () 
   expect(html).toContain("<svg");
   expect(html).not.toContain(">?</button>");
   expect(html).toContain('class="info-i"');
+  expect(html).toContain('<circle cx="5" cy="5" r="4.5" fill="var(--muted)"/>');
   expect(html).toContain('aria-label="More info: thing &quot;quoted&quot;"');
   const id = /aria-describedby="(info-tip-\d+)"/.exec(html)?.[1];
   expect(id).toBeTruthy();

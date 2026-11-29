@@ -15,7 +15,13 @@ import { readErrorRows, renderFailureCards } from "../errorrows";
 import { readArchiveLogRows, renderArchiveLogRows } from "../archiverows";
 import { Rclone } from "../rclone";
 import { cachedFragment } from "../fragmentcache";
-import { isSafeRel, parseTrashSubdir, normalizeRel, TRASH } from "../archive";
+import {
+  isSafeRel,
+  parseTrashDir,
+  trashArchivePath,
+  TRASH,
+  type TrashDirSpec,
+} from "../archive";
 import {
   tryRegisterDownload,
   activeDownloadCount,
@@ -298,17 +304,19 @@ logsapi.get("/download/archive-file/:id", async (c) => {
   if (!row) return c.text("not found", 404);
   const rel = String(row.path);
   if (!isSafeRel(rel)) return c.text("not found", 404);
-  let srcRel = rel;
+  let trashDir: TrashDirSpec | null = null;
   if (row.status === "deleted") {
-    const trash = parseTrashSubdir((await getSetting("trash_subdir", TRASH)) ?? TRASH);
-    if (!trash) return c.text("trash_subdir is invalid", 500);
-    srcRel = normalizeRel(`${trash}/${rel}`);
+    trashDir = parseTrashDir((await getSetting("trash_dir", TRASH)) ?? TRASH);
+    if (!trashDir) return c.text("trash_dir is invalid", 500);
   }
   const ref = { scope: "archive" as const, refId: id, kind: "extract" as const };
   const rc = await Rclone.fromSettings();
+  const srcPath = trashDir
+    ? trashArchivePath(trashDir, rel, rc.root)
+    : `${rc.root}/${rel}`;
   let stat: { size: number; modTime?: string } | null = null;
   try {
-    stat = await rc.statFile(srcRel);
+    stat = await rc.statFileFull(srcPath);
   } catch {
     stat = null;
   }
@@ -366,8 +374,8 @@ logsapi.get("/download/archive-file/:id", async (c) => {
     return Buffer.concat(chunks);
   };
   try {
-    const { stdout, exited, stderr, command, kill } = await rc.openCat(
-      srcRel,
+    const { stdout, exited, stderr, command, kill } = await rc.openCatFull(
+      srcPath,
       window ? { offset, count } : undefined,
     );
     // Kill the child + unregister when the browser aborts the download.
@@ -386,7 +394,7 @@ logsapi.get("/download/archive-file/:id", async (c) => {
         ]).catch(() => {});
       }
     });
-    const base = baseNameOf(srcRel);
+    const base = baseNameOf(srcPath);
     const fallback = base.replace(/[^A-Za-z0-9._ -]/g, "_").replace(/"/g, "_") || "archive";
     const headers: Record<string, string> = {
       "Content-Type": "application/octet-stream",

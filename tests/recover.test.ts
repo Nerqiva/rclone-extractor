@@ -19,10 +19,11 @@ beforeAll(async () => {
   recoverStale = (await import("../src/engine")).recoverStale;
 });
 
-test("the runs.trash_subdir migration is idempotent", async () => {
+test("the runs.trash_dir schema is idempotent", async () => {
   await initDb();
   const cols = await store.query<{ name: string }>("PRAGMA table_info(runs)");
-  expect(cols.filter((c) => c.name === "trash_subdir")).toHaveLength(1);
+  expect(cols.filter((c) => c.name === "trash_dir")).toHaveLength(1);
+  expect(cols.filter((c) => c.name === "trash_subdir")).toHaveLength(0);
 });
 
 async function insertExtracting(path: string) {
@@ -55,7 +56,7 @@ test("resume off marks stale extracting rows failed/killed", async () => {
 
 /**
  * Crash recovery runs in a child process with a stub remote. The run row
- * carries the trash_subdir pinned at run start; the current setting is set
+ * carries the trash_dir pinned at run start; the current setting is set
  * to a different value to simulate a mid-run config change.
  */
 function runRecoveryProbe(opts: {
@@ -87,11 +88,11 @@ import { initDb, store, setSetting } from "./src/db";
 import { recoverStale } from "./src/engine";
 await initDb();
 await setSetting("scan_root", process.env.SCAN_ROOT);
-await setSetting("trash_subdir", process.env.CURRENT_TRASH);
+await setSetting("trash_dir", process.env.CURRENT_TRASH);
 const old = new Date(Date.now() - 11 * 60 * 1000).toISOString();
 const runTrash = process.env.RUN_TRASH;
 const runId = await store.insertReturningId(
-  "INSERT INTO runs(started_at, last_touch_at, trash_subdir) VALUES(?, ?, ?)",
+  "INSERT INTO runs(started_at, last_touch_at, trash_dir) VALUES(?, ?, ?)",
   [old, old, runTrash === "NULL" ? null : runTrash],
 );
 await store.run(

@@ -70,13 +70,13 @@ export function fmtDisplayTime(iso: string, withDate = false): string {
 let infoTipSeq = 0;
 
 /**
- * Tiny superscript help indicator: a light filled circle with a dark `!`
+ * Tiny superscript help indicator: a muted filled circle with a dark `!`
  * and its tooltip bubble. Hover or keyboard focus reveals it (CSS), tapping
  * toggles it (global script in layout()). `tip` is the full description shown
  * to mouse/touch users; `label` names the thing for screen readers.
  */
 const INFO_GLYPH =
-  '<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><circle cx="5" cy="5" r="4.5" fill="var(--text)"/><path d="M5 2.7v3" fill="none" stroke="var(--bg)" stroke-width="1.5" stroke-linecap="round"/><circle cx="5" cy="7.6" r="0.85" fill="var(--bg)"/></svg>';
+  '<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><circle cx="5" cy="5" r="4.5" fill="var(--muted)"/><path d="M5 2.7v3" fill="none" stroke="var(--bg)" stroke-width="1.5" stroke-linecap="round"/><circle cx="5" cy="7.6" r="0.85" fill="var(--bg)"/></svg>';
 
 export function info(tip: string, label: string): string {
   const id = `info-tip-${++infoTipSeq}`;

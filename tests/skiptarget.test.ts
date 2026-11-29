@@ -43,7 +43,7 @@ exit 0
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
   await setSetting("remote_flags", "");
-  await setSetting("trash_subdir", "trash");
+  await setSetting("trash_dir", "trash");
 
   const eng = await import("../src/engine");
   engineState = eng.engineState;
