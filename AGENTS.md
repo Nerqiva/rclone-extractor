@@ -102,6 +102,9 @@ you add/remove an endpoint, env var, or setting.**
 - Agents must not "help" by bumping versions, tagging releases, or adding
   `[skip ci]` — the bot owns that flow.
 
+The release bot adds a version commit after each push. Fetch and rebase onto
+`origin/main` before the next push.
+
 ## Things agents commonly get wrong
 
 - Editing `tests/` to make them pass. Fix the code, or if the test is
