@@ -27,6 +27,7 @@ const defaults: Record<string, string> = {
   queue_max: "500",
   concurrency: "1",
   retry_cooldown_seconds: "60",
+  inspection_delay_minutes: "10",
   max_archive_size: "0",
   min_archive_size: "0",
   sort_by: "path",

@@ -5,7 +5,6 @@ import {
   runEngine,
   stopEngine,
   forceStopEngine,
-  requestSkipInspection,
   requestSkipArchive,
   setQueuedSkip,
   performPasswordMove,
@@ -13,6 +12,7 @@ import {
   parseConcurrency,
   max_concurrency,
   parseCooldownSeconds,
+  parseInspectionDelayMinutes,
   applyPendingReviewDecisions,
 } from "../engine";
 import { esc, toastTriggerHeaders } from "../ui";
@@ -116,27 +116,21 @@ actions.post("/run/skip", async (c) => {
   const idRaw = form?.get("id");
   const id = idRaw === null || idRaw === undefined ? undefined : Number(idRaw);
   const archiveId = Number.isInteger(id) && (id as number) > 0 ? (id as number) : undefined;
-  let ok = false;
-  if (target === "inspection") ok = requestSkipInspection(archiveId);
-  else if (target === "archive") ok = requestSkipArchive(archiveId);
+  const ok = target === "archive" && requestSkipArchive(archiveId);
   if (!ok) {
     // The card lives in the progress panel; a failed skip must not swap a
     // controls fragment into #dashboard-panel.
-    const fragment = target === "archive" ? await progressPanel() : controlsFragment();
     return c.html(
-      fragment,
+      await progressPanel(),
       200,
       toastTriggerHeaders("Nothing to skip right now.", "err"),
     );
   }
-  const msg =
-    target === "inspection"
-      ? "Inspection skipped. Extracting this archive."
-      : "Archive skipped. It stays queued for the next run.";
-  // A skip inspection is a control change; a skip archive is a job
-  // change, so its response refreshes the progress panel that owns the card.
-  const fragment = target === "archive" ? await progressPanel() : controlsFragment();
-  return c.html(fragment, 200, toastTriggerHeaders(msg));
+  return c.html(
+    await progressPanel(),
+    200,
+    toastTriggerHeaders("Archive skipped. It stays queued for the next run."),
+  );
 });
 
 actions.post("/run/queue-toggle", async (c) => {
@@ -164,7 +158,6 @@ actions.post("/run/queue-toggle", async (c) => {
 const setting_keys = [
   "scan_root",
   "lsf_extra_flags",
-  "archive_list_extra_flags",
   "rclonex_extract_extra_flags",
   "move_extra_flags",
   "moveto_extra_flags",
@@ -176,6 +169,7 @@ const setting_keys = [
   "queue_max",
   "concurrency",
   "retry_cooldown_seconds",
+  "inspection_delay_minutes",
   "max_archive_size",
   "listing_retention_days",
   "sort_by",
@@ -360,6 +354,26 @@ actions.post("/config", async (c) => {
     }
     cooldownStored = String(parsed);
   }
+  // Minutes before the in-flight temp-tree check. 0 disables that check but
+  // leaves the post-extraction inspection in place.
+  let inspectionDelayStored: string | undefined;
+  const inspectionDelayRaw =
+    form.get("inspection_delay_minutes") === null
+      ? undefined
+      : String(form.get("inspection_delay_minutes") ?? "").trim();
+  if (inspectionDelayRaw !== undefined) {
+    const minutes = parseInspectionDelayMinutes(inspectionDelayRaw);
+    if (minutes === null) {
+      return c.html(
+        await configForm(
+          `<p class="note err">inspection_delay_minutes must be a whole number of minutes between 0 and 1440.</p>`,
+        ),
+        200,
+        toastTriggerHeaders("inspection_delay_minutes is invalid", "err"),
+      );
+    }
+    inspectionDelayStored = String(minutes);
+  }
   // RcloneX extraction flags. Passwords are write-only here: leaving the
   // field blank keeps the stored one; clearing happens via the Clear button.
   const passwordRaw = form.get("rclonex_archive_password");
@@ -440,6 +454,9 @@ actions.post("/config", async (c) => {
   }
   if (cooldownStored !== undefined) {
     await setSetting("retry_cooldown_seconds", cooldownStored);
+  }
+  if (inspectionDelayStored !== undefined) {
+    await setSetting("inspection_delay_minutes", inspectionDelayStored);
   }
   const retentionRaw =
     form.get("listing_retention_days") === null

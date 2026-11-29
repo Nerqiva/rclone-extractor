@@ -97,6 +97,7 @@ if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$2" in
+    *failme*) printf './partial.bin;1000\\n' ;;
     *Rclone-Extractor-tmp*) printf './big.bin;300000\\n' ;;
     *) printf '%s' "$RCLONE_STUB_SCAN" ;;
   esac
@@ -208,7 +209,7 @@ test("a failure in one job does not stop the other workers", async () => {
   expect(rows.filter((r) => r.status === "done").length).toBe(3);
   const failed = rows.filter((r) => r.status === "failed");
   expect(failed.length).toBe(1);
-  expect(failed[0].error_kind).toBe("extract");
+  expect(failed[0].error_kind).toBe("corrupted");
 
   const run = await db!.store.get1<{ done: number; failed: number; skipped: number }>(
     "SELECT done, failed, skipped FROM runs ORDER BY id DESC LIMIT 1",
@@ -304,7 +305,7 @@ test("a targeted skip requeues only the named archive", async () => {
   expect(rows.filter((r) => r.status === "done").length).toBe(3);
 }, 20_000);
 
-test("the group rule holds under load", async () => {
+test("all archives extract first under load", async () => {
   setScan([
     "./set/pack1.zip;300000",
     "./set/pack2.zip;300000",
@@ -317,16 +318,12 @@ test("the group rule holds under load", async () => {
   await runEngine();
 
   const log = readLog();
-  // One pre-inspection per group, and the later related archives take the
-  // post-extract path instead.
-  expect(count(log, "archive list")).toBe(2);
-  expect(log).toContain("set/pack1.zip --files-only");
-  expect(log).not.toContain("pack2.zip --files-only");
-  expect(log).not.toContain("pack3.zip --files-only");
+  // Every archive extracts first; the temp tree is listed after extraction.
+  expect(count(log, "archive list")).toBe(0);
   const tempLists = log.split("\n").filter((l) =>
-    /lsf .*Rclone-Extractor-tmp.*pack[23] --recursive/.test(l),
+    /lsf .*Rclone-Extractor-tmp.*pack[0-9] --recursive/.test(l),
   );
-  expect(tempLists.length).toBe(3);
+  expect(tempLists.length).toBe(5);
 
   const rows = await db!.store.query<{ status: string }>("SELECT status FROM archives");
   expect(rows.every((r) => r.status === "done")).toBe(true);
@@ -374,8 +371,7 @@ test("the polled fragment renders active and History cards with Queue IDs", asyn
     attempt: 0,
     cooldownUntil: 0,
     skipArchive: false,
-    skipInspection: false, queueSkipped: false,
-    groupKey: null,
+    queueSkipped: false,
     parts: [],
     finishedAt: "",
   });
@@ -428,8 +424,7 @@ test("only the five newest terminal archives appear in History", async () => {
     attempt: 0,
     cooldownUntil: 0,
     skipArchive: false,
-    skipInspection: false, queueSkipped: false,
-    groupKey: null,
+    queueSkipped: false,
     parts: [],
     finishedAt: status === "failed" ? new Date(base + offset).toISOString() : "",
   });
@@ -478,8 +473,7 @@ test("the queue page caps at 20 rows per page and shows Queue IDs", async () => 
         attempt: 0,
         cooldownUntil: 0,
         skipArchive: false,
-        skipInspection: false, queueSkipped: false,
-        groupKey: null,
+        queueSkipped: false,
         parts: [] as string[],
             finishedAt: "",
       },

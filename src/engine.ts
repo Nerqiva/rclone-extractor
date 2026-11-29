@@ -63,20 +63,10 @@ import {
   describeArchiveStats,
   stem,
   isSafeRel,
-  isRclonexFormat,
-  archiveFamily,
   archiveVolumeOf,
   parseArchiveParts,
-  namesRelated,
   type SkipReason,
 } from "./archive";
-
-// Per-run state for the "first archive per (directory, archive family) gets
-// pre-inspection; the rest of a similar series are extracted first" rule.
-// `ref` is the first archive's base name in the group (set once its
-// inspection produced a verdict); `open` is true when it passed. Created
-// fresh each run. Never persisted.
-type GroupState = { ref: string | null; open: boolean };
 
 /** Attach each set's companion volumes to the queued first volume. */
 async function attachArchiveParts(
@@ -106,6 +96,9 @@ async function attachArchiveParts(
 
 export type JobStatus = "queued" | "active" | "done" | "failed" | "skipped";
 
+/** Verdict from the timed in-flight inspection of one job's temp tree. */
+type PartialSkipVerdict = { reason: SkipReason; detail: string };
+
 /** Live state for one archive in the current run. Never persisted. */
 export interface JobState {
   id: number;
@@ -120,28 +113,11 @@ export interface JobState {
   attempt: number;
   cooldownUntil: number;
   skipArchive: boolean;
-  skipInspection: boolean;
   // Set from the queue panel only. Claiming passes this archive over for the
   // rest of the run; the flag dies with the run, so the DB row stays queued.
   queueSkipped: boolean;
-  groupKey: string | null;
   parts: string[];
   finishedAt: string;
-}
-
-/**
- * Record the first archive's inspection verdict for its (directory, family)
- * group. Only the first archive to reach a verdict sets the anchor; later
- * archives of the group never move it.
- */
-function noteGroupInspection(
-  group: GroupState | undefined,
-  baseName: string,
-  passed: boolean,
-): void {
-  if (!group || group.ref !== null) return;
-  group.ref = baseName;
-  group.open = passed;
 }
 
 /** A password-archive move accepted while a run is active. */
@@ -403,15 +379,6 @@ function activeJobForSkip(id?: number): JobState | undefined {
     if (job.status === "active") return job;
   }
   return undefined;
-}
-
-export function requestSkipInspection(id?: number): boolean {
-  if (!engineState.running || engineState.stage !== "extracting") return false;
-  const job = activeJobForSkip(id);
-  if (!job || job.phase !== "Inspecting archive") return false;
-  job.skipInspection = true;
-  killActiveProcs(job.id);
-  return true;
 }
 
 const no_skip_phases = ["Moving to category"];
@@ -692,6 +659,30 @@ async function withRetries<T extends Outcome>(
     await waitCooldown(job, ms);
     throwIfSkipArchive(job);
   }
+}
+
+/** Delay between extraction start and the in-flight temp-tree check, in minutes. */
+export const inspection_delay_default = 10;
+
+export function parseInspectionDelayMinutes(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n > 1440) return null;
+  return n;
+}
+
+// Test-only seam: the real setting is whole minutes, so tests drive the timer
+// with a short duration instead of waiting. Production always uses null.
+let testInspectionDelayMs: number | null = null;
+export function setInspectionDelayForTests(ms: number | null): void {
+  testInspectionDelayMs = ms;
+}
+
+function inspectionDelayMs(raw: string | undefined): number {
+  return (testInspectionDelayMs ??
+    (parseInspectionDelayMinutes(raw) ?? inspection_delay_default) * 60_000);
 }
 
 function clampConcurrency(raw: string | undefined): number {
@@ -1400,32 +1391,17 @@ async function runEngineBody(): Promise<void> {
         logger,
         runConf ? { rclonex: true, confPath: runConf } : { rclonex: true },
       );
-      return { rc, rx };
+      // Separate listing runner for the timed in-flight check: it never has a
+      // proc owner, so a targeted skip cannot interrupt a half-finished list.
+      const inspect = await Rclone.fromSettings(logger, runConf ? { confPath: runConf } : {});
+      return { rc, rx, inspect };
     };
 
     engineState.concurrency = clampConcurrency(cfg["concurrency"] ?? "1");
     logger.info(`concurrency=${engineState.concurrency}`);
 
-    // One entry per (directory, archive family) in this run, shared by every
-    // job of the group so the anchor's verdict decides the rest of the series.
-    const groupStates = new Map<string, GroupState>();
-
-    // Ordered jobs and their group predecessor. A job waits for its
-    // predecessor to finish: different groups run in parallel, but the
-    // first-in-queue archive of a group always stays the anchor.
-    const predecessors = new Map<number, number | null>();
-    const lastByGroup = new Map<string, number>();
     rows.forEach((row, order) => {
       const id = Number(row.id);
-      const baseName = baseNameOf(row.path);
-      const family = archiveFamily(baseName);
-      const groupKey = family === null ? null : `${dirOfRel(row.path)}|${family}`;
-      let predecessor: number | null = null;
-      if (groupKey !== null) {
-        predecessor = lastByGroup.get(groupKey) ?? null;
-        lastByGroup.set(groupKey, id);
-      }
-      predecessors.set(id, predecessor);
       engineState.jobs.set(id, {
         id,
         rel: row.path,
@@ -1437,29 +1413,15 @@ async function runEngineBody(): Promise<void> {
         attempt: 0,
         cooldownUntil: 0,
         skipArchive: false,
-        skipInspection: false,
         queueSkipped: false,
-        groupKey,
         parts: parseArchiveParts(row.parts),
         finishedAt: "",
       });
     });
 
-    const isTerminal = (s: JobStatus) =>
-      s === "done" || s === "failed" || s === "skipped";
-
     const claimNext = (): JobState | undefined => {
       for (const job of engineState.jobs.values()) {
         if (job.status !== "queued" || job.queueSkipped) continue;
-        const pred = predecessors.get(job.id) ?? null;
-        if (pred !== null) {
-          const predJob = engineState.jobs.get(pred);
-          // A skipped predecessor is out of this run for good; do not let it
-          // hold back the rest of its group.
-          if (predJob?.queueSkipped !== true && !isTerminal(predJob?.status ?? "queued")) {
-            continue;
-          }
-        }
         // Claim atomically: the worker awaits a DB read right after this, so
         // the status must change now or another worker takes the same job.
         job.status = "active";
@@ -1494,6 +1456,7 @@ async function runEngineBody(): Promise<void> {
       job: JobState,
       rc: Rclone,
       rclonexRc: Rclone | null,
+      inspect: Rclone,
     ) => {
       const row = { id: job.id, path: job.rel };
 
@@ -1534,53 +1497,31 @@ async function runEngineBody(): Promise<void> {
       logger.info(`archive #${row.id} started: ${rel}`);
 
       const baseName = baseNameOf(rel);
-      // Family of the rclone-handled archive this archive is; null for
-      // RcloneX formats (they keep their existing always-extract-first
-      // behavior). The group key is the exact parent directory, not
-      // recursive. Grouping is per family and per run, never persisted.
-      const family = archiveFamily(baseName);
-      const groupKey =
-        family === null ? null : `${dirOfRel(rel)}|${family}`;
-      let group: GroupState | undefined;
-      if (groupKey !== null) {
-        group = groupStates.get(groupKey);
-        if (!group) {
-          group = { ref: null, open: false };
-          groupStates.set(groupKey, group);
-        }
-      }
-      // A "rest of the group" archive is extracted first and inspected on
-      // the extracted tree, provided the first archive already passed
-      // inspection and this name is related to it (incremental/decremental
-      // series or otherwise similar filenames).
-      let extractFirst = false;
-      if (
-        group &&
-        group.ref !== null &&
-        group.open &&
-        namesRelated(group.ref, baseName)
-      ) {
-        extractFirst = true;
-      }
-      // RcloneX is the only extractor, so the format only decides how the
-      // binary reads it. Rclone stays responsible for listing, inspection,
-      const useRclonex = isRclonexFormat(baseName);
       const extractor = rclonexRc ?? rc;
       const tmp = tmpResumeStemDir(tmpRoot, row.id, stem(baseName));
       const archiveTmpDir = tmpResumeDir(tmpRoot, row.id);
       const ref = { scope: "archive" as const, refId: row.id, kind: "extract" as const };
-      // Stamp the stage onto both runners so every command marker in this
-      // archive's log reads stage -> command -> native output.
+      // Stamp the stage onto every runner so each command marker in this
+      // archive's log reads stage -> command -> native output. The inspection
+      // runner has no proc owner, so a targeted skip cannot interrupt it.
       const setStage = (label: string) => {
         setActivity(label, job);
         rc.stage = label;
         if (rclonexRc) rclonexRc.stage = label;
+        inspect.stage = label;
       };
       let result: "done" | "failed" | "skipped" = "failed";
       let settledInCategory = false;
-      let filesTotal = 0;
-      let hasCount = false;
       let tmpPurged = false;
+      let extractionDone = false;
+      let partialVerdict: PartialSkipVerdict | null = null;
+      let partialTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearPartialTimer = () => {
+        if (partialTimer !== null) {
+          clearTimeout(partialTimer);
+          partialTimer = null;
+        }
+      };
       const purgeTmp = async (reason: string): Promise<void> => {
         if (tmpPurged) return;
         tmpPurged = true;
@@ -1675,70 +1616,72 @@ async function runEngineBody(): Promise<void> {
           result = "done";
         }
       };
+      // Shared by the count-based success path and the byte-size check after
+      // all extraction retries fail: both park the tree for manual review.
+      const finalizeAwaitingReview = async (total: number, extracted: number) => {
+        const failed = Math.max(0, total - extracted);
+        await store.run(
+          "UPDATE archives SET files_total=?, files_extracted=?, files_failed=?, updated_at=? WHERE id=?",
+          [total, extracted, failed, now(), row.id],
+        );
+        const dataPath = reviewPath(appSpec, runRowId, row.id, stem(baseName));
+        setStage("Moving to category");
+        await rc.moveToPath(tmp, dataPath, ref);
+        setStage("");
+        await purgeTmp("awaiting review");
+        throwIfSkipArchive(job);
+        const placed = await setAwaitingReview(
+          row.id,
+          { total, extracted, failed },
+          dataPath,
+          runRowId,
+        );
+        if (placed) {
+          await setArchiveStatus(row.id, "awaiting_review", null);
+          await markRunTouch(Number(row.id), runRowId);
+          logger.info(`awaiting review: ${rel}`);
+          result = "done";
+        } else {
+          await finalizeDone("complete_extraction");
+        }
+      };
 
       try {
-        const stats = createArchiveStats();
-        const listStats = createArchiveStats();
-        let inspectionDetail: string | null = null;
-        let skipReason: SkipReason | "unreadable" | "password" | null = null;
-        if (job.skipInspection) {
-          job.skipInspection = false;
-          extractFirst = false;
-          logger.info(`inspection skipped by user: ${rel}`);
-          noteGroupInspection(group, baseName, true);
-        } else if (useRclonex || /\.iso$/i.test(baseName)) {
-          logger.info(`skipping archive inspection for ${rel} (rclonex)`);
-          if (!/\.iso$/i.test(baseName)) {
-            setStage("Inspecting archive");
-            const listOut = await rc.archiveList(rel, ref, (entry) => {
-              addArchiveEntry(listStats, entry.path, entry.size);
-              void touchRun(runRowId);
-            });
-            throwIfSkipArchive(job);
-            setStage("");
-            if (listOut.code === 0 && !listOut.streamError && listStats.total > 0) {
-              filesTotal = listStats.total;
-              hasCount = true;
-            }
-          }
-        } else if (extractFirst) {
-          logger.info(
-            `inspection deferred to post-extract for ${rel} (similar to ${group!.ref}; first of this series already inspected this run)`,
-          );
-        } else {
-          setStage("Inspecting archive");
-          const listOut = await rc.archiveList(rel, ref, (entry) => {
-            addArchiveEntry(stats, entry.path, entry.size);
-            void touchRun(runRowId);
-          });
-          throwIfSkipArchive(job);
-          setStage("");
-          if (job.skipInspection) {
-            job.skipInspection = false;
-            logger.info(`inspection skipped by user: ${rel}`);
-          } else {
-            const listFailed = Boolean(listOut.streamError) || listOut.code !== 0;
-            if (listFailed) {
-              skipReason = password_error.test(listOut.stderr)
-                ? "password"
-                : "unreadable";
-              inspectionDetail = `listing failed (exit ${listOut.code})`;
-            } else {
-              skipReason = classifyArchive(stats);
-              inspectionDetail = describeArchiveStats(stats);
-              if (stats.total > 0) {
-                filesTotal = stats.total;
-                hasCount = true;
-              }
-            }
-          }
-          noteGroupInspection(group, baseName, skipReason === null);
-        }
-
-        if (skipReason) {
-          await finalizeSkip(skipReason, inspectionDetail ?? describeArchiveStats(stats));
-        } else {
         setStage("Extracting");
+        const runPartialInspection = async () => {
+          if (extractionDone || partialVerdict || job.skipArchive) return;
+          setStage("Inspecting extracted files");
+          const partialStats = createArchiveStats();
+          try {
+            const listed = await inspect.listPath(
+              tmp,
+              (p, size) => addArchiveEntry(partialStats, p, size),
+              false,
+              ref,
+            );
+            if (extractionDone || partialVerdict || job.skipArchive) return;
+            if (listed.code !== 0 || listed.streamError || partialStats.total === 0) return;
+            const reason = classifyArchive(partialStats);
+            if (!reason) return;
+            partialVerdict = {
+              reason,
+              detail: `in-flight: ${describeArchiveStats(partialStats)}`,
+            };
+            logger.info(`in-flight inspection skipped ${rel}: ${reason}`);
+            // Only this job's extractor is killed; no retries after a verdict.
+            killActiveProcs(job.id);
+          } catch (e) {
+            warn(`in-flight inspection failed for ${rel}: ${String(e)}`);
+          } finally {
+            if (!partialVerdict) setStage("Extracting");
+          }
+        };
+        const delayMs = inspectionDelayMs(cfg["inspection_delay_minutes"]);
+        if (delayMs > 0) {
+          partialTimer = setTimeout(() => {
+            void runPartialInspection();
+          }, delayMs);
+        }
         const ex = await withRetries(
           job,
           policy,
@@ -1754,29 +1697,66 @@ async function runEngineBody(): Promise<void> {
           {
             label: `extract ${rel}`,
             log: (line) => logger.info(line),
-            // A password failure is a terminal skip, not a transient error.
+            // Passwords and a verdict from the in-flight check are terminal.
             retryable: (outcome) =>
+              !partialVerdict &&
               !password_error.test(`${outcome.tail.join("\n")}\n${outcome.stderr}`),
           },
         );
+        clearPartialTimer();
+        extractionDone = true;
         setStage("");
         throwIfSkipArchive(job);
 
-        if (ex.code !== 0) {
+        const verdict = partialVerdict as PartialSkipVerdict | null;
+        if (verdict) {
+          await finalizeSkip(verdict.reason, verdict.detail);
+        } else if (ex.code !== 0) {
           const all = `${ex.tail.join("\n")}\n${ex.stderr}`;
-          throwIfSkipArchive(job);
           if (password_error.test(all)) {
             await finalizeSkip("password", `$ ${ex.command}`);
-          } else {
+          } else if (ex.extractResult?.kind === "stopped") {
             await finalizeFailed(
               "failed_archives/other",
               "extract",
-              `$ ${ex.command}\n${ex.tail.join("\n")}${
-                ex.extractResult?.kind === "stopped"
-                  ? `\nstopped after ${ex.extractResult.files} files`
-                  : ""
-              }`.trim(),
+              `$ ${ex.command}\n${ex.tail.join("\n")}\nstopped after ${ex.extractResult.files} files`,
             );
+          } else {
+            // All retries are exhausted. Compare the bytes actually present
+            // in the temp tree with the archive size recorded at scan time.
+            const failStats = createArchiveStats();
+            let extractedBytes = 0;
+            const listed = await inspect
+              .listPath(
+                tmp,
+                (p, size) => {
+                  addArchiveEntry(failStats, p, size);
+                  extractedBytes += size;
+                },
+                false,
+                ref,
+              )
+              .catch(() => null);
+            const archiveRow = await store.get1<{ size: number }>(
+              "SELECT size FROM archives WHERE id=?",
+              [job.id],
+            );
+            const archiveSize = Number(archiveRow?.size ?? 0);
+            const enough =
+              listed !== null &&
+              listed.code === 0 &&
+              !listed.streamError &&
+              archiveSize > 0 &&
+              extractedBytes / archiveSize > 0.95;
+            if (enough) {
+              await finalizeAwaitingReview(failStats.total, failStats.total);
+            } else {
+              await finalizeFailed(
+                "failed_archives/corrupted_archives",
+                "corrupted",
+                `$ ${ex.command}\n${ex.tail.join("\n")}\nextracted ${extractedBytes} of ${archiveSize} bytes`,
+              );
+            }
           }
         } else {
           if (
@@ -1785,29 +1765,24 @@ async function runEngineBody(): Promise<void> {
           ) {
             logger.info(`extracted ${ex.extractResult.files} files: ${rel}`);
           }
-          let postSkip: "website" | "torrent" | null = null;
+          let postSkip: SkipReason | null = null;
           const exStats = createArchiveStats();
-          if (useRclonex || extractFirst) {
-            setStage("Inspecting extracted files");
-            const listOut = await rc.listPath(
-              tmp,
-              (p, size) => addArchiveEntry(exStats, p, size),
-              false,
-              ref,
+          setStage("Inspecting extracted files");
+          const listOut = await rc.listPath(
+            tmp,
+            (p, size) => addArchiveEntry(exStats, p, size),
+            false,
+            ref,
+          );
+          setStage("");
+          throwIfSkipArchive(job);
+          const listFailed = Boolean(listOut.streamError) || listOut.code !== 0;
+          if (listFailed) {
+            warn(
+              `post-extraction listing failed for ${rel} [$ ${listOut.command}]; continuing unclassified`,
             );
-            setStage("");
-            throwIfSkipArchive(job);
-            const listFailed = Boolean(listOut.streamError) || listOut.code !== 0;
-            if (listFailed) {
-              warn(
-                `post-extraction listing failed for ${rel} [$ ${listOut.command}]; continuing unclassified`,
-              );
-            } else if (exStats.total > 0) {
-              const reason = classifyArchive(exStats);
-              if (reason === "website" || reason === "torrent") {
-                postSkip = reason;
-              }
-            }
+          } else {
+            postSkip = classifyArchive(exStats);
           }
           if (postSkip) {
             const category = categoryForSkip(postSkip);
@@ -1816,37 +1791,15 @@ async function runEngineBody(): Promise<void> {
             setStage("Moving to category");
             await rc.moveToPath(tmp, categoryPath(appSpec, category, treeRel), ref);
             setStage("");
-            await finalizeSkip(postSkip, "extracted tree");
+            await finalizeSkip(postSkip, `extracted tree: ${describeArchiveStats(exStats)}`);
           } else {
             const extracted =
               ex.extractResult?.kind === "stopped" ? undefined : ex.extractResult?.files;
-            if (hasCount && typeof extracted === "number" && filesTotal > 0) {
+            const filesTotal = exStats.total;
+            if (typeof extracted === "number" && filesTotal > 0) {
               const failed = Math.max(0, filesTotal - extracted);
-              await store.run(
-                "UPDATE archives SET files_total=?, files_extracted=?, files_failed=?, updated_at=? WHERE id=?",
-                [filesTotal, extracted, failed, now(), row.id],
-              );
               if (extracted / filesTotal >= 0.95 && failed / filesTotal <= 0.05) {
-                const dataPath = reviewPath(appSpec, runRowId, row.id, stem(baseName));
-                setStage("Moving to category");
-                await rc.moveToPath(tmp, dataPath, ref);
-                setStage("");
-                await purgeTmp("awaiting review");
-                throwIfSkipArchive(job);
-                const placed = await setAwaitingReview(
-                  row.id,
-                  { total: filesTotal, extracted, failed },
-                  dataPath,
-                  runRowId,
-                );
-                if (placed) {
-                  await setArchiveStatus(row.id, "awaiting_review", null);
-                  await markRunTouch(Number(row.id), runRowId);
-                  logger.info(`awaiting review: ${rel}`);
-                  result = "done";
-                } else {
-                  await finalizeDone("complete_extraction");
-                }
+                await finalizeAwaitingReview(filesTotal, extracted);
               } else {
                 await finalizeFailed(
                   "failed_archives/corrupted_archives",
@@ -1875,7 +1828,6 @@ async function runEngineBody(): Promise<void> {
               }
             }
           }
-        }
         }
       } catch (e) {
         if (e instanceof ArchiveSkipRequested) {
@@ -1913,6 +1865,8 @@ async function runEngineBody(): Promise<void> {
           await insertLogLines(ref, [`archive error: ${String(e)}`]).catch(() => {});
         }
       } finally {
+        clearPartialTimer();
+        extractionDone = true;
         engineState.activeIds.delete(job.id);
         logger.info(
           `archive #${row.id} ${settledInCategory ? "done" : engineState.forceStop ? "re-queued" : result}: ${rel}`,
@@ -1943,7 +1897,7 @@ async function runEngineBody(): Promise<void> {
     };
 
     const workers = Array.from({ length: engineState.concurrency }, async () => {
-      const { rc, rx } = await makeRunners();
+      const { rc, rx, inspect } = await makeRunners();
       while (true) {
         if (
           engineState.stopRequested ||
@@ -1975,7 +1929,7 @@ async function runEngineBody(): Promise<void> {
         if (rx) rx.onCommand = (command) => persistCommand(command, job);
         refreshPrimaryMirror();
         try {
-          await processArchive(job, rc, rx);
+          await processArchive(job, rc, rx, inspect);
         } finally {
           engineState.activeIds.delete(job.id);
           rc.setProcOwner(null);

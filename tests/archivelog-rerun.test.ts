@@ -7,8 +7,9 @@ import { Hono } from "hono";
 /**
  * An archive id is reused across runs. Its per-archive log must start clean
  * for the new run: lines from the earlier processing must not reappear in the
- * viewer or the full download. The marker is emitted by the stub's `archive
- * list` so it lands in the raw binary output captured for that archive.
+ * viewer or the full download. The marker is emitted by the stub's
+ * `archive extract` so it lands in the raw binary output captured for that
+ * archive.
  */
 let store: typeof import("../src/db").store;
 let setSetting: typeof import("../src/db").setSetting;
@@ -32,11 +33,10 @@ beforeAll(async () => {
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then echo './rerun.zip;100000'; exit 0; fi
-if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
+if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then
   echo "native marker: $RCLONE_STUB_MARKER"
-  exit 1
+  exit 0
 fi
-if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then exit 0; fi
 exit 0
 `,
     { mode: 0o755 },

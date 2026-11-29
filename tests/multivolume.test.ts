@@ -74,12 +74,9 @@ echo "$*" >> "${callsPath}"
 if [ "$1" = "lsf" ]; then
   case "$*" in
     *--dirs-only*) exit 0 ;;
+    *Rclone-Extractor-tmp*) printf './big.bin;100000\\n'; exit 0 ;;
   esac
   printf './set.part1.rar;100\\n./set.part2.rar;100\\n./old.rar;50\\n./old.r00;50\\n./split.7z.001;70\\n./split.7z.002;70\\n./single.zip;40\\n'
-  exit 0
-fi
-if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
-  printf '40000 ./big.bin\\n'
   exit 0
 fi
 exit 0

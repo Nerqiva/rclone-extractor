@@ -12,6 +12,28 @@ to `main`.
 ## [Unreleased]
 
 ### Added
+- **`inspection_delay_minutes` setting** (Configuration → Extract, whole
+  minutes `0`–`1440`, default `10`). If extraction is still running at that
+  point, the app lists that job's extracted tree once with `rclone lsf`; a
+  tree matching a skip rule kills that job's processes, purges its temp data
+  and moves the archive to the matching category as `auto_skipped`. `0`
+  disables the in-flight check only; the check after extraction always runs.
+- **Inspection of every extracted tree.** After a successful extraction the
+  temp tree is always listed, and all four content reasons (empty, torrent,
+  website, tiny) are auto-skipped. When all extraction retries fail without a
+  password error, the extracted bytes are compared with the archive size from
+  the listing: over 95% goes to `awaiting_review`, 95% or less fails.
+
+### Changed
+- **Every archive is extracted before it is classified.** Inspection now uses
+  only `rclone lsf` of the temporary extracted tree. The post-extraction file
+  count feeds the existing 95% awaiting-review rule.
+
+### Removed
+- **Pre-extraction `rclone archive list` inspection**, the same-family
+  directory grouping rule, the **Skip inspection** control and the
+  `archive_list_extra_flags` setting. The `unreadable` skip reason no longer
+  exists because no archive is listed before extraction.
 - **Database-driven archive listings.** One listing is stored per
   `scan_root`, with archive ids like `abc-0`, `abc-1` (a random three-character
   prefix per root plus an incrementing suffix). A new root is listed

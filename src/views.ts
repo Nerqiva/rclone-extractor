@@ -45,24 +45,6 @@ export function controlsFragment(): string {
     <button class="btn danger solid is-loading btn-stop" disabled><span class="spinner" aria-hidden="true"></span>Stopping…</button>
   </div>`;
   }
-  const activity = engineState.activity;
-  const skips: string[] = [];
-  const inspecting = [...engineState.jobs.values()].find(
-    (job) => job.status === "active" && job.phase === "Inspecting archive",
-  );
-  if (activity === "Inspecting archive" && engineState.archiveInFlight) {
-    skips.push(
-      inspecting?.skipInspection
-        ? `<span class="controls-note warn-line skip-note">Skipping inspection…</span>`
-        : `<button class="btn small ghost" hx-post="/run/skip" hx-vals='{"target":"inspection"${inspecting ? `,"id":"${inspecting.id}"` : ""}}' hx-target="#controls" hx-swap="outerHTML" hx-sync="closest #controls:replace">Skip inspection</button>${info(
-            "Treat inspection as passed for this archive. This run only.",
-            "Skip inspection",
-          )}`,
-    );
-  }
-  const skipCluster = skips.length
-    ? `<span class="skip-cluster" aria-label="Skip controls">\n    ${skips.join("\n    ")}\n    </span>`
-    : "";
   const workers =
     engineState.concurrency > 1
       ? `<span class="pill">${engineState.activeIds.size}/${engineState.concurrency} workers</span> `
@@ -72,7 +54,6 @@ export function controlsFragment(): string {
     : `<span class="controls-note muted">${workers}run in progress…</span>`;
   return `<div id="controls" class="btn-row controls-row" hx-get="/dashboard/controls" hx-trigger="every 1s" hx-swap="morphdom" data-engine-state="running">
     ${note}
-    ${skipCluster}
     ${queueToggleButton()}
     <button class="btn danger btn-stop" data-modal-open="stop-modal">Stop</button>${info(
       "Soft stop. In-flight archives finish, then the run stops. Hard stop. All in-flight archives are aborted immediately.",
@@ -314,6 +295,17 @@ export async function configForm(note = ""): Promise<string> {
       s[app_dir_setting_key] || "not set",
       `<label class="field"><input type="text" name="${app_dir_setting_key}" value="${esc(s[app_dir_setting_key] ?? "")}" placeholder="/local/path or remote:path" aria-label="App directory"></label>`,
       { key: app_dir_setting_key, desc: "Full path for categorized archives: /local/path or remote:path. Each archive keeps its path relative to the scan root under its category." },
+    ) +
+    settingRow(
+      "Inspection delay",
+      (s.inspection_delay_minutes ?? "10") === "0"
+        ? "in-flight check disabled"
+        : `${s.inspection_delay_minutes ?? "10"} min`,
+      `<label class="field"><input type="number" name="inspection_delay_minutes" min="0" max="1440" step="1" value="${esc(s.inspection_delay_minutes ?? "10")}" aria-label="Inspection delay"></label>`,
+      {
+        key: "inspection_delay_minutes",
+        desc: "Minutes after extraction starts before checking the temp tree. A matching dump is auto-skipped; 0 disables this in-flight check only. The post-extraction inspection always runs.",
+      },
     ),
   )}
   ${section(

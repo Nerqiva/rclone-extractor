@@ -92,13 +92,13 @@ test("queueing stage shows no skip controls", () => {
   expect(html).not.toContain("Skip inspection");
 });
 
-test("while rclone inspects an archive, only Skip inspection is shown", () => {
+test("while rclone inspects the extracted tree, no skip control is shown", () => {
   engineState.running = true;
   engineState.stage = "extracting";
-  engineState.activity = "Inspecting archive";
+  engineState.activity = "Inspecting extracted files";
   engineState.archiveInFlight = true;
   const html = controlsFragment();
-  expect(html).toContain("Skip inspection");
+  expect(html).not.toContain("Skip inspection");
   expect(html).not.toContain("Skip archive");
   expect(html).not.toContain("Skip listing");
 });

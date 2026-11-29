@@ -19,7 +19,6 @@ import { parseAppDir } from "../src/appdir";
  */
 const KEYS = [
   "lsf_extra_flags",
-  "archive_list_extra_flags",
   "rclonex_extract_extra_flags",
   "move_extra_flags",
   "moveto_extra_flags",
@@ -31,7 +30,6 @@ const KEYS = [
 
 const MARK: Record<string, string> = {
   lsf_extra_flags: "MARK-lsf",
-  archive_list_extra_flags: "MARK-archive-list",
   rclonex_extract_extra_flags: "MARK-rclonex-extract",
   move_extra_flags: "MARK-promote",
   moveto_extra_flags: "MARK-moveto",
@@ -184,7 +182,6 @@ test("each rclone command receives only its own extra flags", async () => {
   const rc = await Rclone.fromSettings();
   await rc.listPath(scanRoot, () => {});
   await rc.listTopDirs(scanRoot);
-  await rc.archiveList("seeded.zip", ref, () => {});
   await rc.promote("seeded.zip", `${scanRoot}/tmp`, ref, null);
   await rc.moveToCategory(
     ["seeded.zip"],
@@ -204,7 +201,6 @@ test("each rclone command receives only its own extra flags", async () => {
 
   const expectFor: Array<[string, string]> = [
     [" lsf ", "MARK-lsf"],
-    [" archive list ", "MARK-archive-list"],
     [" move ", "MARK-promote"],
     [" moveto ", "MARK-moveto"],
     [" cat ", "MARK-cat"],

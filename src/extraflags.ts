@@ -24,13 +24,6 @@ export const extra_flag_fields: readonly ExtraFlagField[] = [
     desc: "Extra flags for rclone lsf (archive scan and temp-dir listing).",
   },
   {
-    key: "archive_list_extra_flags",
-    label: "Archive inspection (archive list)",
-    binary: "rclone",
-    command: "archive list",
-    desc: "Extra flags for rclone archive list (pre-extraction inspection).",
-  },
-  {
     key: "rclonex_extract_extra_flags",
     label: "RcloneX extraction (archive extract)",
     binary: "rclonex",

@@ -80,6 +80,7 @@ beforeEach(async () => {
   await db!.store.run("DELETE FROM runs");
   await setSetting("scan_cache_state", "incomplete");
   await setSetting("scan_cache_key", "");
+  await setSetting("inspection_delay_minutes", "0");
   engine.engineState.running = false;
   engine.engineState.stage = "idle";
   engine.engineState.activity = "";
@@ -96,22 +97,20 @@ beforeEach(async () => {
   rmSync(`${base}/trash-gate`, { force: true });
 });
 
-test("skip inspection bypasses the inspection and extracts the archive", async () => {
+test("no pre-extraction inspection: the archive is extracted without an archive list", async () => {
+  // The stub blocks `archive list`; the run must still finish.
   process.env.RCLONE_STUB_BLOCK = "list";
-  const done = engine.runEngine();
-  const sawInspect = await waitFor(
-    () => engine.engineState.activity === "Inspecting archive",
-  );
-  expect(sawInspect).toBe(true);
-  expect(engine.requestSkipInspection()).toBe(true);
-  await done;
+  await engine.runEngine();
   const row = await db!.store.get1<{ status: string }>(
     "SELECT status FROM archives WHERE path='victim.zip'",
   );
   expect(row?.status).toBe("done");
-  expect([...engine.engineState.jobs.values()].every((j) => !j.skipInspection)).toBe(true);
+  const extractLines = await db!.store.query<{ line: string }>(
+    "SELECT line FROM log_lines WHERE scope='archive' AND kind='extract'",
+  );
+  expect(extractLines.some((l) => l.line.includes("archive extract"))).toBe(true);
   expect(engine.engineState.skipped).toBe(0);
-});
+}, 20_000);
 
 test("skip archive re-queues the current archive and finishes the run", async () => {
   process.env.RCLONE_STUB_BLOCK = "extract";
@@ -174,13 +173,11 @@ test("requestSkipArchive is refused once the category move has started", async (
 
 test("skip requests are rejected outside their stage", async () => {
   engine.engineState.running = false;
-  expect(engine.requestSkipInspection()).toBe(false);
   expect(engine.requestSkipArchive()).toBe(false);
   engine.engineState.running = true;
   engine.engineState.stage = "queueing";
   engine.engineState.activity = "Building queue";
   expect(engine.requestSkipArchive()).toBe(false);
-  expect(engine.requestSkipInspection()).toBe(false);
   engine.engineState.running = false;
   engine.engineState.stage = "idle";
   engine.engineState.activity = "";

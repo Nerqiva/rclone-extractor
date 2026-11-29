@@ -163,15 +163,6 @@ export type ListOutcome = Outcome & {
   streamError?: string;
 };
 
-export type ArchiveListOutcome = Outcome & {
-  streamError?: string;
-};
-
-export type ArchiveEntry = {
-  path: string;
-  size: number;
-};
-
 export type ExtractStats = {
   bytesDone: number;
   bytesTotal: number;
@@ -352,22 +343,6 @@ function parseScanListLine(line: string): { rel: string; size: number } | null {
   const name = baseNameOf(parsed.rel);
   if (!isSupported(name) && !isArchiveVolumePart(name)) return null;
   return parsed;
-}
-
-/**
- * Parse one line of `rclone archive list --files-only` output, which is
- * `<right-aligned size> <path>`. Returns null for blank/malformed lines and
- * for directories (they should not appear with --files-only, but guard
- * anyway). Paths keep any `./` prefix; callers only care about basenames.
- */
-export function parseArchiveListLine(line: string): ArchiveEntry | null {
-  const m = /^\s*(\d+)\s+(\S.*)$/.exec(line);
-  if (!m) return null;
-  const path = m[2].trimEnd();
-  if (!path || path.endsWith("/")) return null;
-  const size = Number(m[1]);
-  if (!Number.isFinite(size)) return null;
-  return { path, size };
 }
 
 export interface RcloneHealth {
@@ -780,102 +755,6 @@ export class Rclone {
       ]);
     }
     return { code, tail: [], stderr, command, stopped, streamError };
-  }
-
-  /**
-   * List the contents of an archive with `rclone archive list --files-only`.
-   * Read-only, so no extra flags are added. The whole purpose is to inspect
-   * an archive before any extraction happens. Entries are streamed to
-   * `onEntry` (O(1) memory); the caller aggregates counts. On failure both
-   * streams are appended verbatim to the archive log: rclone/rclonex can write
-   * the native error to stdout as well as stderr. Never throws for listing
-   * failures; spawn failures propagate.
-   */
-  async archiveList(
-    rel: string,
-    ref: RcloneRef,
-    onEntry: (entry: ArchiveEntry) => void,
-  ): Promise<ArchiveListOutcome> {
-    assertSafeRel(rel);
-    const args = [
-      ...this.confArgs(),
-      "archive",
-      "list",
-      ...this.extraArgs("archive list"),
-      `${this.root}/${rel}`,
-      "--files-only",
-    ];
-    const command = this.announce(args);
-
-    const proc = spawnBinary(this.bin, args, {
-      stdout: "pipe",
-      stderr: "pipe",
-      owner: this.procOwner ?? undefined,
-    });
-    const stderrPromise = new Response(proc.stderr).text();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let streamError: string | undefined;
-    const stdoutLines: string[] = [];
-
-    const consume = (line: string): void => {
-      const clean = line.replace(/\r$/, "");
-      const parsed = parseArchiveListLine(clean);
-      if (parsed) {
-        onEntry(parsed);
-        return;
-      }
-      // A failed listing can print its native error between (or instead of)
-      // entries. Keep only non-entry lines, bounded, so a large archive does
-      // not turn this streaming reader into an O(entries) buffer.
-      stdoutLines.push(clean);
-      if (stdoutLines.length > 300) stdoutLines.shift();
-    };
-
-    try {
-      for await (const chunk of proc.stdout as unknown as ReadableStream<Uint8Array>) {
-        buffer += decoder.decode(chunk, { stream: true });
-        let idx = buffer.indexOf("\n");
-        while (idx !== -1) {
-          const line = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 1);
-          if (line) consume(line);
-          idx = buffer.indexOf("\n");
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer) consume(buffer);
-    } catch (e) {
-      streamError = String(e);
-      console.warn("archive list stream failed:", streamError);
-      killProc(proc);
-    }
-
-    const stderr = await stderrPromise;
-    const code = await proc.exited;
-
-    const nativeStderr = stderr.trim();
-    const nativeOutput = [...stdoutLines, nativeStderr].filter(Boolean).join("\n");
-    const failed = Boolean(streamError) || code !== 0;
-    // Marker and output go in one batch so concurrent writers keep their order.
-    const logLines = commandMarker(command, this.stage);
-    if (failed) {
-      // Raw binary output only, except a completely silent failure, where a
-      // neutral one-liner keeps Copy/Download from being an empty 404.
-      const raw = [nativeOutput, streamError ?? ""].filter(Boolean).join("\n");
-      logLines.push(...(raw || `listing failed (exit ${code})`).split("\n"));
-    }
-    await insertLogLines(ref, logLines);
-
-    // The caller uses stderr to classify password failures; binary errors may
-    // arrive on either stream, so expose both when the listing failed.
-    return {
-      code,
-      tail: [],
-      stderr: failed ? nativeOutput : nativeStderr,
-      command,
-      streamError,
-    };
   }
 
   /**

@@ -164,7 +164,7 @@ beforeEach(async () => {
     rmMark(name);
   }
   writeMark("scan_out", "./one.zip;100000\n");
-  writeMark("list_out", "40000 ./big.bin\n");
+  writeMark("list_out", "./big.bin;100000\n");
   resetLogs();
   await setSetting("retry_cooldown_seconds", "60");
   await setSetting("scan_cache_key", "");
@@ -206,11 +206,12 @@ test("config rejects an invalid retry cooldown and stores a valid one normalized
 test("extract is attempted four times with a doubling cooldown", async () => {
   await setSetting("retry_cooldown_seconds", "1");
   writeMark("fail_extract", "99");
+  writeMark("list_out", "./partial.bin;1000\n");
   const started = Date.now();
   await runEngine();
   const elapsed = Date.now() - started;
 
-  expect(await archiveRow("one.zip")).toEqual({ status: "failed", errorKind: "extract" });
+  expect(await archiveRow("one.zip")).toEqual({ status: "failed", errorKind: "corrupted" });
   expect(count(readLog(rclonexLog), "archive extract")).toBe(4);
   const log = await runLogText();
   expect(log).toContain("retry 1/3 after 1s: extract one.zip");
@@ -262,9 +263,10 @@ test("a failed extract keeps resume data for the retry and purges it after succe
 test("resume data survives every retry and is purged once the extract fails", async () => {
   await setSetting("retry_cooldown_seconds", "0");
   writeMark("fail_extract", "99");
+  writeMark("list_out", "./partial.bin;1000\n");
   await runEngine();
 
-  expect(await archiveRow("one.zip")).toEqual({ status: "failed", errorKind: "extract" });
+  expect(await archiveRow("one.zip")).toEqual({ status: "failed", errorKind: "corrupted" });
   const lines = readLog(rclonexLog).split("\n");
   const extracts = lines.flatMap((l, i) => (l.includes("archive extract") ? [i] : []));
   expect(extracts.length).toBe(4);

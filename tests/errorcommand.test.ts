@@ -14,11 +14,10 @@ const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
+  case "$*" in
+    *Rclone-Extractor-tmp*) printf '1000 ./partial.bin\\n'; exit 0 ;;
+  esac
   echo "./broken.zip;100000"
-  exit 0
-fi
-if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
-  printf '50000 ./payload.bin\\n'
   exit 0
 fi
 if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then

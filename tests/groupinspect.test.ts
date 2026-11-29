@@ -37,10 +37,9 @@ beforeAll(async () => {
   scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
 
-  // Scan listing comes from RCLONE_STUB_SCAN (as printf-escaped lines).
-  // Post-extraction lsf of the temp tree prints a website/torrent/empty
-  // tree when the extracted stem is listed in one of the three CSV env
-  // vars; otherwise a clean single large file.
+  // Scan listing comes from RCLONE_STUB_SCAN. The temp-tree listing returns a
+  // classified tree when the extracted stem is named in one of the CSV env
+  // vars; otherwise a clean single large file. Extraction always runs first.
   const rcloneScript = `#!/bin/sh
 echo "rclone $*" >> "${rcloneLog}"
 if [ "$1" = "--config" ]; then shift 2; fi
@@ -58,18 +57,14 @@ if [ "$1" = "lsf" ]; then
       case ",$RCLONE_STUB_EMPTY_STEMS," in
         *",$name,"*) exit 0 ;;
       esac
+      case ",$RCLONE_STUB_TINY_STEMS," in
+        *",$name,"*) printf './a.txt;10\\n./b.txt;10\\n./c.txt;10\\n./d.txt;10\\n./e.txt;10\\n'; exit 0 ;;
+      esac
       printf './big.bin;300000\\n'
       exit 0
       ;;
     *) printf '%s' "$RCLONE_STUB_SCAN"; exit 0 ;;
   esac
-fi
-if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
-  case "$3" in
-    *site*) printf '10 ./index.html\\n10 ./styles.css\\n' ;;
-    *)      printf '300000 ./big.bin\\n' ;;
-  esac
-  exit 0
 fi
 exit 0
 `;
@@ -85,6 +80,7 @@ exit 0
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
+  await setSetting("inspection_delay_minutes", "0");
 
   const eng = await import("../src/engine");
   runEngine = eng.runEngine;
@@ -96,6 +92,7 @@ beforeEach(async () => {
   delete process.env.RCLONE_STUB_WEB_STEMS;
   delete process.env.RCLONE_STUB_TORRENT_STEMS;
   delete process.env.RCLONE_STUB_EMPTY_STEMS;
+  delete process.env.RCLONE_STUB_TINY_STEMS;
   await db!.store.run("DELETE FROM archives");
   await db!.store.run("DELETE FROM archive_listing_items");
   await db!.store.run("DELETE FROM archive_listings");
@@ -109,7 +106,7 @@ afterEach(() => {
   engineState.running = false;
 });
 
-test("first archive is pre-inspected; similar series are inspected post-extraction", async () => {
+test("every archive is extracted first and no archive list is run", async () => {
   process.env.RCLONE_STUB_SCAN =
     "./set/pack1.zip;100000\n./set/pack2.zip;100000\n./set/pack3.zip;100000\n";
   resetLogs();
@@ -119,20 +116,16 @@ test("first archive is pre-inspected; similar series are inspected post-extracti
   );
   expect(rows.map((r) => r.status)).toEqual(["done", "done", "done"]);
   const log = readLog();
-  // Only the series anchor was pre-inspected...
-  expect(countOccurrences(log, "archive list")).toBe(1);
-  expect(log).toContain(`archive list ${scanRoot}`);
-  expect(log).toContain("set/pack1.zip");
-  expect(log).not.toContain("pack2.zip --files-only");
-  expect(log).not.toContain("pack3.zip --files-only");
-  // ...and the two deferred archives were listed on their extracted tree.
+  expect(countOccurrences(log, "archive list")).toBe(0);
+  expect(postInspectLines("pack1")).toHaveLength(1);
   expect(postInspectLines("pack2")).toHaveLength(1);
   expect(postInspectLines("pack3")).toHaveLength(1);
 }, 10_000);
 
-test("first archive classified as website closes the gate for the whole group", async () => {
+test("a website dump in the extracted tree is auto-skipped", async () => {
   process.env.RCLONE_STUB_SCAN =
     "./set/site1.zip;100000\n./set/site2.zip;100000\n";
+  process.env.RCLONE_STUB_WEB_STEMS = "site1,site2";
   resetLogs();
   await runEngine();
   const rows = await db!.store.query<{ path: string; status: string; error_kind: string | null }>(
@@ -140,83 +133,11 @@ test("first archive classified as website closes the gate for the whole group", 
   );
   expect(rows.map((r) => r.status)).toEqual(["auto_skipped", "auto_skipped"]);
   expect(rows.map((r) => r.error_kind)).toEqual(["website", "website"]);
-  const log = readLog();
-  // Both were pre-inspected; nothing was extracted first.
-  expect(countOccurrences(log, "archive list")).toBe(2);
-  expect(log).toContain("site1.zip --files-only");
-  expect(log).toContain("site2.zip --files-only");
-  expect(log).not.toMatch(/lsf [^\n]*Rclone-Extractor-tmp\/run_\d/);
+  expect(readLog()).toContain("/rclone-extractor-app/website_dumps/set/site1.zip");
+  expect(countOccurrences(readLog(), "archive list")).toBe(0);
 }, 10_000);
 
-test("unrelated filenames in one directory are pre-inspected individually", async () => {
-  process.env.RCLONE_STUB_SCAN =
-    "./set/pack1.zip;100000\n./set/zzz.zip;100000\n";
-  resetLogs();
-  await runEngine();
-  const rows = await db!.store.query<{ path: string; status: string }>(
-    "SELECT path, status FROM archives ORDER BY path",
-  );
-  expect(rows.map((r) => r.status)).toEqual(["done", "done"]);
-  const log = readLog();
-  expect(countOccurrences(log, "archive list")).toBe(2);
-  expect(log).toContain("pack1.zip --files-only");
-  expect(log).toContain("zzz.zip --files-only");
-}, 10_000);
-
-test("grouping is per archive family inside one directory", async () => {
-  process.env.RCLONE_STUB_SCAN =
-    "./set/pack1.zip;100000\n./set/pack2.tar.gz;100000\n./set/pack3.zip;100000\n";
-  resetLogs();
-  await runEngine();
-  const rows = await db!.store.query<{ path: string; status: string }>(
-    "SELECT path, status FROM archives ORDER BY path",
-  );
-  expect(rows.map((r) => r.status)).toEqual(["done", "done", "done"]);
-  const log = readLog();
-  // pack1.zip is first of the zip family; pack2.tar.gz is first of its own
-  // family; pack3.zip is extract-first.
-  expect(countOccurrences(log, "archive list")).toBe(2);
-  expect(log).toContain("pack1.zip --files-only");
-  expect(log).toContain("pack2.tar.gz --files-only");
-  expect(log).not.toContain("pack3.zip --files-only");
-  expect(postInspectLines("pack3")).toHaveLength(1);
-}, 10_000);
-
-test("alias extensions of one family (.tgz / .tar.gz) group together", async () => {
-  process.env.RCLONE_STUB_SCAN =
-    "./set/pack1.tgz;100000\n./set/pack2.tar.gz;100000\n";
-  resetLogs();
-  await runEngine();
-  const rows = await db!.store.query<{ path: string; status: string }>(
-    "SELECT path, status FROM archives ORDER BY path",
-  );
-  expect(rows.map((r) => r.status)).toEqual(["done", "done"]);
-  const log = readLog();
-  expect(countOccurrences(log, "archive list")).toBe(1);
-  expect(log).toContain("pack1.tgz --files-only");
-  expect(log).not.toContain("pack2.tar.gz --files-only");
-  expect(postInspectLines("pack2")).toHaveLength(1);
-}, 10_000);
-
-test("post-extraction inspection skips a website dump among the rest of the series", async () => {
-  process.env.RCLONE_STUB_SCAN =
-    "./set/dump1.zip;100000\n./set/dump2.zip;100000\n";
-  process.env.RCLONE_STUB_WEB_STEMS = "dump2";
-  resetLogs();
-  await runEngine();
-  const rows = await db!.store.query<{ path: string; status: string; error_kind: string | null }>(
-    "SELECT path, status, error_kind FROM archives ORDER BY path",
-  );
-  expect(rows.map((r) => [r.path, r.status, r.error_kind])).toEqual([
-    ["set/dump1.zip", "done", null],
-    ["set/dump2.zip", "auto_skipped", "website"],
-  ]);
-  const log = readLog();
-  expect(log).toContain("/rclone-extractor-app/website_dumps/set/dump2.zip");
-  expect(log).toContain("/rclone-extractor-app/website_dumps/set/dump2");
-}, 10_000);
-
-test("post-extraction inspection skips a torrent collection among the rest of the series", async () => {
+test("a torrent collection in the extracted tree is auto-skipped", async () => {
   process.env.RCLONE_STUB_SCAN =
     "./set/tor1.zip;100000\n./set/tor2.zip;100000\n";
   process.env.RCLONE_STUB_TORRENT_STEMS = "tor2";
@@ -225,53 +146,67 @@ test("post-extraction inspection skips a torrent collection among the rest of th
   const rows = await db!.store.query<{ path: string; status: string; error_kind: string | null }>(
     "SELECT path, status, error_kind FROM archives ORDER BY path",
   );
-  expect(rows.map((r) => [r.path, r.status, r.error_kind])).toEqual([
-    ["set/tor1.zip", "done", null],
-    ["set/tor2.zip", "auto_skipped", "torrent"],
+  expect(rows.map((r) => [r.status, r.error_kind])).toEqual([
+    ["done", null],
+    ["auto_skipped", "torrent"],
   ]);
   expect(readLog()).toContain("/rclone-extractor-app/torrent_dumps/set/tor2.zip");
 }, 10_000);
 
-test("an empty extracted tree is promoted as usual", async () => {
+test("an empty extracted tree is auto-skipped as tiny files", async () => {
   process.env.RCLONE_STUB_SCAN =
     "./set/emp1.zip;100000\n./set/emp2.zip;100000\n";
   process.env.RCLONE_STUB_EMPTY_STEMS = "emp2";
   resetLogs();
   await runEngine();
-  const rows = await db!.store.query<{ path: string; status: string }>(
-    "SELECT path, status FROM archives ORDER BY path",
+  const rows = await db!.store.query<{ path: string; status: string; error_kind: string | null }>(
+    "SELECT path, status, error_kind FROM archives ORDER BY path",
   );
-  expect(rows.map((r) => r.status)).toEqual(["done", "done"]);
+  expect(rows.map((r) => [r.status, r.error_kind])).toEqual([
+    ["done", null],
+    ["auto_skipped", "empty"],
+  ]);
 }, 10_000);
 
-test("groups are directory-level and not recursive", async () => {
+test("a tree of tiny files is auto-skipped", async () => {
   process.env.RCLONE_STUB_SCAN =
-    "./deep/pack1.zip;100000\n./deep/sub/pack2.zip;100000\n";
+    "./set/small1.zip;100000\n./set/small2.zip;100000\n";
+  process.env.RCLONE_STUB_TINY_STEMS = "small1";
+  resetLogs();
+  await runEngine();
+  const rows = await db!.store.query<{ path: string; status: string; error_kind: string | null }>(
+    "SELECT path, status, error_kind FROM archives ORDER BY path",
+  );
+  expect(rows.map((r) => [r.status, r.error_kind])).toEqual([
+    ["auto_skipped", "tiny"],
+    ["done", null],
+  ]);
+}, 10_000);
+
+test("same-series names and nested directories are handled independently", async () => {
+  process.env.RCLONE_STUB_SCAN =
+    "./deep/pack1.zip;100000\n./deep/pack2.zip;100000\n./deep/sub/pack3.zip;100000\n";
   resetLogs();
   await runEngine();
   const rows = await db!.store.query<{ path: string; status: string }>(
     "SELECT path, status FROM archives ORDER BY path",
   );
-  expect(rows.map((r) => r.status)).toEqual(["done", "done"]);
-  const log = readLog();
-  // pack2 lives in a different directory: it anchors its own group and is
-  // pre-inspected there.
-  expect(countOccurrences(log, "archive list")).toBe(2);
+  expect(rows.map((r) => r.status)).toEqual(["done", "done", "done"]);
+  expect(postInspectLines("pack1")).toHaveLength(1);
+  expect(postInspectLines("pack2")).toHaveLength(1);
+  expect(postInspectLines("pack3")).toHaveLength(1);
 }, 10_000);
 
-test("group state is per run and does not leak across runs", async () => {
+test("no grouping gate survives across runs", async () => {
   process.env.RCLONE_STUB_SCAN =
     "./set/pack1.zip;100000\n./set/pack2.zip;100000\n";
   resetLogs();
   await runEngine();
-  expect(countOccurrences(readLog(), "archive list")).toBe(1);
-  // A later run with new paths in the same directory must pre-inspect its own
-  // series anchor; completed archives are never re-queued, so use fresh paths.
+  expect(countOccurrences(readLog(), "archive list")).toBe(0);
   process.env.RCLONE_STUB_SCAN =
     "./set/pack3.zip;100000\n./set/pack4.zip;100000\n";
   resetLogs();
   engineState.regenerateListing = true;
   await runEngine();
-  expect(countOccurrences(readLog(), "archive list")).toBe(1);
+  expect(countOccurrences(readLog(), "archive list")).toBe(0);
 }, 15_000);
-

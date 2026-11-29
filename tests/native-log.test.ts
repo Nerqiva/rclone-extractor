@@ -12,9 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * Native binary errors can arrive on stdout during `archive list`. They must
- * be kept verbatim in the per-archive log (which holds raw binary output
- * only), and they must still drive password/unreadable classification.
+ * Native binary errors can arrive on stdout during `archive extract`. They
+ * must be kept verbatim in the per-archive log (which holds raw binary
+ * output only), and they must still drive password classification.
  */
 let db: typeof import("../src/db") | null = null;
 let engineState: typeof import("../src/engine").engineState;
@@ -35,7 +35,7 @@ beforeAll(async () => {
     `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsf" ]; then printf './locked.zip;300000\\n'; exit 0; fi
-if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
+if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then
   echo "2026/11/23 10:00:00 ERROR: native binary password required for locked.zip"
   echo "2026/11/23 10:00:00 ERROR: native binary wrong password"
   exit 1

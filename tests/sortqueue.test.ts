@@ -30,6 +30,9 @@ beforeAll(async () => {
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
+  case "$*" in
+    *Rclone-Extractor-tmp*) echo "./big.bin;100000"; exit 0 ;;
+  esac
   echo "./small.zip;1000"
   echo "./medium.zip;2000"
   echo "./big.zip;3000"

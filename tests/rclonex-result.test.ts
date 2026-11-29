@@ -71,7 +71,10 @@ if [ "$1" = "lsl" ]; then
   echo "present"; exit 0
 fi
 if [ "$1" = "lsf" ]; then
-  cat "$M/scan_out" 2>/dev/null
+  case "$*" in
+    *Rclone-Extractor-tmp*) cat "$M/list_out" 2>/dev/null ;;
+    *) cat "$M/scan_out" 2>/dev/null ;;
+  esac
   exit 0
 fi
 if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
@@ -128,7 +131,7 @@ beforeEach(async () => {
   await store.run("DELETE FROM runs");
   for (const name of ["extract_out", "extract_err", "extract_code", "lsl_missing"]) rmMark(name);
   writeMark("scan_out", "./one.rar;100000\n");
-  writeMark("list_out", "40000 ./big.bin\n");
+  writeMark("list_out", "./big.bin;100000\n");
   resetLogs();
   await setSetting("retry_cooldown_seconds", "0");
   await setSetting("rclonex_extract_extra_flags", "");
@@ -214,20 +217,8 @@ test("an older binary with no result lines still succeeds", async () => {
   expect(main.some((l) => /^extracted \d+ files:/.test(l))).toBe(false);
 });
 
-test("parseArchiveListLine parses size and name, rejects directories and plain names", async () => {
-  const { parseArchiveListLine } = await import("../src/rclone");
-  expect(parseArchiveListLine("        5 ./file.txt")).toEqual({
-    path: "./file.txt",
-    size: 5,
-  });
-  expect(parseArchiveListLine("        0 ./dir/")).toBeNull();
-  expect(parseArchiveListLine("100 a b.txt")).toEqual({ path: "a b.txt", size: 100 });
-  expect(parseArchiveListLine("")).toBeNull();
-  expect(parseArchiveListLine("./plain-name.txt")).toBeNull();
-});
-
 test("exactly five percent failed still awaits review; above it auto-fails as corrupted", async () => {
-  const lines = Array.from({ length: 100 }, (_, i) => `10 ./f${i}.bin`).join("\n");
+  const lines = Array.from({ length: 100 }, (_, i) => `./f${i}.bin;100000`).join("\n");
   writeMark("list_out", `${lines}\n`);
   writeMark("extract_out", "Extracted 95 files\n");
   await runEngine();
@@ -256,6 +247,7 @@ test("exactly five percent failed still awaits review; above it auto-fails as co
 
 test("an awaiting-review archive does not hold back the next archive", async () => {
   writeMark("scan_out", "./one.rar;100000\n./two.rar;100000\n");
+  writeMark("list_out", "./big.bin;100000\n");
   writeMark("extract_out", "Extracted 1 files\n");
   await runEngine();
   const rows = await store.query<{ path: string; status: string }>(

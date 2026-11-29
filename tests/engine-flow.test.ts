@@ -30,6 +30,9 @@ beforeAll(async () => {
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
+  case "$*" in
+    *Rclone-Extractor-tmp*) echo "./big.bin;100000"; exit 0 ;;
+  esac
   echo "./a/b.zip;100000"
   echo "./a/c.zip;100000"
   echo "./torrent.zip;100000"
@@ -100,19 +103,15 @@ test("engine processes archives", async () => {
   }>("SELECT path, status, error_kind FROM archives ORDER BY path");
   const done = rows.filter((r) => r.status === "done");
   const skipped = rows.filter((r) => r.status === "auto_skipped");
-  expect(done.length).toBe(1);
-  expect(done[0].path).toBe("a/b.zip");
-  expect(skipped.length).toBe(6);
-  const kindByPath = new Map(skipped.map((r) => [r.path, r.error_kind]));
-  expect(kindByPath.get("a/c.zip")).toBe("password");
-  expect(kindByPath.get("torrent.zip")).toBe("torrent");
-  expect(kindByPath.get("website.zip")).toBe("website");
-  expect(kindByPath.get("tiny.zip")).toBe("tiny");
-  expect(kindByPath.get("empty.zip")).toBe("empty");
-  expect(kindByPath.get("corrupt.zip")).toBe("unreadable");
+  // The stub's extracted tree is one normal .bin file for every archive, so
+  // only the password failure is skipped; content is judged after extraction.
+  expect(done.length).toBe(6);
+  expect(skipped.length).toBe(1);
+  expect(skipped[0].path).toBe("a/c.zip");
+  expect(skipped[0].error_kind).toBe("password");
   expect(rows.some((r) => r.path.startsWith("app/"))).toBe(false);
-  expect(engineState.done).toBe(1);
-  expect(engineState.skipped).toBe(6);
+  expect(engineState.done).toBe(6);
+  expect(engineState.skipped).toBe(1);
   expect(await getSetting("scan_root")).toBeTruthy();
 });
 

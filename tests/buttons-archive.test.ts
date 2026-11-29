@@ -131,9 +131,7 @@ function job(id: number, phase: string, status: JobState["status"] = "active"): 
     attempt: 0,
     cooldownUntil: 0,
     skipArchive: false,
-    skipInspection: false,
     queueSkipped: false,
-    groupKey: null,
     parts: [],
     finishedAt: "",
   };
@@ -192,63 +190,7 @@ test("Skip archive: POST skips the chosen job, not the first active one", async 
   expect(first.skipArchive).toBe(false);
 });
 
-// 2. Skip inspection
-test("Skip inspection: control posts the id of the archive being inspected", async () => {
-  engineState.jobs = new Map([
-    [41, job(41, "Extracting")],
-    [42, job(42, "Inspecting archive")],
-  ]);
-  engineState.running = true;
-  engineState.stage = "extracting";
-  engineState.activity = "Inspecting archive";
-  engineState.archiveInFlight = true;
-  const html = controlsFragment();
-  expect(html).toContain(">Skip inspection</button>");
-  expect(html).toContain(`hx-vals='{"target":"inspection","id":"42"}'`);
-});
-
-test("Skip inspection: a no-id request misses an inspecting job that is not first", async () => {
-  const other = job(41, "Extracting");
-  const inspecting = job(42, "Inspecting archive");
-  engineState.jobs = new Map([
-    [41, other],
-    [42, inspecting],
-  ]);
-  engineState.running = true;
-  engineState.stage = "extracting";
-  engineState.activity = "Inspecting archive";
-  engineState.archiveInFlight = true;
-  const form = new FormData();
-  form.set("target", "inspection");
-  const res = await app.request("/run/skip", { method: "POST", body: form });
-  expect(res.status).toBe(200);
-  expect(res.headers.get("HX-Trigger")).toContain("Nothing to skip right now.");
-  expect(inspecting.skipInspection).toBe(false);
-  expect(other.skipInspection).toBe(false);
-});
-
-test("Skip inspection: POST marks the requested inspecting job", async () => {
-  const other = job(41, "Extracting");
-  const inspecting = job(42, "Inspecting archive");
-  engineState.jobs = new Map([
-    [41, other],
-    [42, inspecting],
-  ]);
-  engineState.running = true;
-  engineState.stage = "extracting";
-  engineState.activity = "Inspecting archive";
-  engineState.archiveInFlight = true;
-  const form = new FormData();
-  form.set("target", "inspection");
-  form.set("id", "42");
-  const res = await app.request("/run/skip", { method: "POST", body: form });
-  expect(res.status).toBe(200);
-  expect(res.headers.get("HX-Trigger")).toContain("Inspection skipped");
-  expect(inspecting.skipInspection).toBe(true);
-  expect(other.skipInspection).toBe(false);
-});
-
-// 3. Log view / Hide
+// 2. Log view / Hide
 test("Log view: error card exposes a toggle and the log it opens has the archive output", async () => {
   const id = await insertArchive({
     path: "incoming/logview.zip",
