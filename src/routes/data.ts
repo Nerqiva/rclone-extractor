@@ -224,8 +224,7 @@ function validateRuns(raw: unknown): ValidatedRun[] | string {
     if (last_touch_at === undefined) {
       return `runs[${i}].last_touch_at is not a string`;
     }
-    const appDirRaw = r.rclone_extractor_app_dir ?? r.trash_dir ?? r.trash_subdir;
-    const rclone_extractor_app_dir = asOptStr(appDirRaw, 4096);
+    const rclone_extractor_app_dir = asOptStr(r.rclone_extractor_app_dir, 4096);
     if (rclone_extractor_app_dir === undefined) {
       return `runs[${i}].rclone_extractor_app_dir is not a string`;
     }
@@ -268,37 +267,17 @@ async function prepareImportSettings(
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
   const out: ImportSetting[] = [];
   for (const [key, value] of Object.entries(raw)) {
-    if (key === "password") continue;
-    const isLegacyAppDir = key === "trash_subdir" || key === "trash_dir";
-    const settingKey = isLegacyAppDir ? "rclone_extractor_app_dir" : key;
-    if (
-      isLegacyAppDir &&
-      out.some((s) => s.key === "rclone_extractor_app_dir")
-    ) {
-      continue;
-    }
-    if (!importable_setting_keys.has(settingKey)) continue;
+    if (!importable_setting_keys.has(key)) continue;
     if (typeof value !== "string") return `invalid setting ${key}: expected a string`;
-    if (!secret_keys.has(settingKey) && control_chars.test(value)) {
+    if (!secret_keys.has(key) && control_chars.test(value)) {
       return `invalid setting ${key}: control characters are not allowed`;
     }
-    out.push({ key: settingKey, value });
+    out.push({ key, value });
   }
 
   const flagValues: Record<string, string> = {};
   for (const { key, value } of out) {
     if (extra_flag_fields.some((f) => f.key === key)) flagValues[key] = value;
-  }
-  const legacy = out.find((s) => s.key === "remote_flags")?.value;
-  if (legacy) {
-    for (const field of extra_flag_fields.filter((f) => f.fromLegacyRemoteFlags)) {
-      if (flagValues[field.key]) continue;
-      const existing = await store.get1<{ value: string }>(
-        "SELECT value FROM settings WHERE key = ?",
-        [field.key],
-      );
-      if (!existing?.value) flagValues[field.key] = legacy;
-    }
   }
   const problems = await validateStoredExtraFlags(flagValues);
   if (problems.length) {
@@ -357,23 +336,7 @@ data.post("/import", async (c) => {
   try {
     await store.transaction(async (tx) => {
       if (importSettings.length > 0) {
-        const byKey = new Map(importSettings.map((s) => [s.key, s.value]));
         for (const { key: k, value: v } of importSettings) {
-          if (k === "remote_flags") {
-            for (const field of extra_flag_fields.filter((f) => f.fromLegacyRemoteFlags)) {
-              if (byKey.get(field.key)) continue;
-              const existing = await tx.get1<{ value: string }>(
-                "SELECT value FROM settings WHERE key = ?",
-                [field.key],
-              );
-              if (existing?.value || !v) continue;
-              await tx.run("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", [
-                field.key,
-                v,
-              ]);
-            }
-            continue;
-          }
           if (v === "" && secret_keys.has(k)) continue;
           const stored = secret_keys.has(k) ? encrypt(v) : v;
           await tx.run("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", [k, stored]);

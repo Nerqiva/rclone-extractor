@@ -91,3 +91,9 @@ test("queue build limits rows, attaches excluded companions and mirrors status",
     expect(item?.status).toBe(row.status);
   }
 });
+
+test("archive total size sums every volume in a multivolume set", async () => {
+  const { archiveTotalSize } = await import("../src/listing");
+  expect(await archiveTotalSize("aaa.set.part1.rar", ["aaa.set.part2.rar"])).toBe(200);
+  expect(await archiveTotalSize("bbb.zip", [])).toBe(100);
+});

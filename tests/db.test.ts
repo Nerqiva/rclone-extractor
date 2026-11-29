@@ -2,7 +2,6 @@ import { test, expect, beforeAll } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import {
   toPgPlaceholders,
   toPgInsert,
@@ -111,7 +110,7 @@ test("accept decision moves a row from awaiting to applied", async () => {
     await db.setAwaitingReview(
       id,
       { total: 4, extracted: 4, failed: 0 },
-      "app/awaiting_review/5/910001/accept",
+      ".Rclone-Extractor-tmp/resume/910001/accept",
       5,
     ),
   ).toBe(true);
@@ -122,7 +121,7 @@ test("accept decision moves a row from awaiting to applied", async () => {
   expect(awaiting?.files_extracted).toBe(4);
   expect(awaiting?.files_failed).toBe(0);
   expect(awaiting?.review_data_path).toBe(
-    "app/awaiting_review/5/910001/accept",
+    ".Rclone-Extractor-tmp/resume/910001/accept",
   );
 
   expect(await db.requestReviewDecision(id, "accept")).toBe(true);
@@ -168,7 +167,7 @@ test("reject decision survives a reset of an unapplied claim", async () => {
     await db.setAwaitingReview(
       id,
       { total: 10, extracted: 1, failed: 9 },
-      "app/awaiting_review/6/910002/reject",
+      ".Rclone-Extractor-tmp/resume/910002/reject",
       6,
     ),
   ).toBe(true);
@@ -184,7 +183,7 @@ test("reject decision survives a reset of an unapplied claim", async () => {
     await db.setAwaitingReview(
       freshId,
       { total: 1, extracted: 1, failed: 0 },
-      "app/awaiting_review/6/910003/fresh",
+      ".Rclone-Extractor-tmp/resume/910003/fresh",
       6,
     ),
   ).toBe(true);
@@ -225,85 +224,4 @@ test("setAwaitingReview returns false for a missing row", async () => {
       7,
     ),
   ).toBe(false);
-});
-
-function probeLegacyUpgrade(
-  runColumn: string,
-  settings: { key: string; value: string }[],
-): {
-  runColumns: string[];
-  archiveColumns: string[];
-  appDir: string | null;
-  legacy: Record<string, string>;
-} {
-  const base = mkdtempSync(join(tmpdir(), "rx-db-legacy-"));
-  const probe = `
-import { initDb, store } from "./src/db";
-await initDb();
-await store.run("ALTER TABLE runs RENAME COLUMN rclone_extractor_app_dir TO ${runColumn}");
-await store.run("DELETE FROM settings WHERE key = 'rclone_extractor_app_dir'");
-for (const s of ${JSON.stringify(settings)}) {
-  await store.run("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", [s.key, s.value]);
-}
-await initDb();
-await initDb();
-const runCols = await store.query("PRAGMA table_info(runs)");
-const archiveCols = await store.query("PRAGMA table_info(archives)");
-const rows = await store.query("SELECT key, value FROM settings");
-console.log("PROBE " + JSON.stringify({
-  runColumns: runCols.map((c) => c.name),
-  archiveColumns: archiveCols.map((c) => c.name),
-  appDir: rows.find((r) => r.key === "rclone_extractor_app_dir")?.value ?? null,
-  legacy: Object.fromEntries(rows.filter((r) => r.key.startsWith("trash_")).map((r) => [r.key, r.value])),
-}));
-await store.close();
-`;
-  const result = spawnSync(process.execPath, ["-e", probe], {
-    cwd: join(__dirname, ".."),
-    env: { ...process.env, DATA_DIR: base, DATABASE_URL: "" },
-    encoding: "utf8",
-    timeout: 30_000,
-  });
-  expect(result.status).toBe(0);
-  expect(result.stderr).toBe("");
-  const line = result.stdout.split("\n").find((l) => l.startsWith("PROBE "));
-  expect(line).toBeTruthy();
-  return JSON.parse(line!.slice("PROBE ".length));
-}
-
-function expectUpgraded(state: ReturnType<typeof probeLegacyUpgrade>): void {
-  expect(
-    state.runColumns.filter((c) => c === "rclone_extractor_app_dir"),
-  ).toHaveLength(1);
-  expect(state.runColumns).not.toContain("trash_dir");
-  expect(state.runColumns).not.toContain("trash_subdir");
-  for (const column of reviewColumnNames) {
-    expect(state.archiveColumns.filter((c) => c === column)).toHaveLength(1);
-  }
-  expect(Object.keys(state.legacy)).toHaveLength(0);
-}
-
-test("an old trash_dir database upgrades cleanly and stays upgraded", () => {
-  const state = probeLegacyUpgrade("trash_dir", [
-    { key: "trash_dir", value: "/legacy/app" },
-  ]);
-  expect(state.appDir).toBe("/legacy/app");
-  expectUpgraded(state);
-});
-
-test("an old trash_subdir database upgrades cleanly", () => {
-  const state = probeLegacyUpgrade("trash_subdir", [
-    { key: "trash_subdir", value: "/older/app" },
-  ]);
-  expect(state.appDir).toBe("/older/app");
-  expectUpgraded(state);
-});
-
-test("both old setting keys collapse into the new key with trash_dir winning", () => {
-  const state = probeLegacyUpgrade("trash_dir", [
-    { key: "trash_subdir", value: "/older/app" },
-    { key: "trash_dir", value: "/newer/app" },
-  ]);
-  expect(state.appDir).toBe("/newer/app");
-  expectUpgraded(state);
 });

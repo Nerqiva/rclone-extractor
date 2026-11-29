@@ -2,7 +2,7 @@
  * rclone.conf input normalisation.
  *
  * The setting/env value may be a base64-encoded config (easy to pass through
- * deployment environment variables) or a legacy plain-text INI config.
+ * deployment environment variables) or a plain-text INI config.
  */
 
 export type RcloneConfResult =

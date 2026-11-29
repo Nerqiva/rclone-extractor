@@ -1,9 +1,9 @@
 import { RCLONE_BIN, RCLONEX_BIN } from "./config";
 
 /**
- * One row per user-editable extra-flags field. Readers, validation, the
- * migration and the form all walk this table, so a command cannot pick up
- * another command's flags by accident.
+ * One row per user-editable extra-flags field. Readers, validation and the
+ * form all walk this table, so a command cannot pick up another command's
+ * flags by accident.
  */
 export type ExtraFlagField = {
   key: string;
@@ -11,8 +11,6 @@ export type ExtraFlagField = {
   binary: "rclone" | "rclonex";
   command: string;
   desc: string;
-  /** Legacy remote_flags is copied here (only when the target is empty). */
-  fromLegacyRemoteFlags?: boolean;
 };
 
 export const extra_flag_fields: readonly ExtraFlagField[] = [
@@ -36,7 +34,6 @@ export const extra_flag_fields: readonly ExtraFlagField[] = [
     binary: "rclone",
     command: "move",
     desc: "Extra flags for rclone move (promoting extracted files).",
-    fromLegacyRemoteFlags: true,
   },
   {
     key: "moveto_extra_flags",
@@ -51,7 +48,6 @@ export const extra_flag_fields: readonly ExtraFlagField[] = [
     binary: "rclone",
     command: "cat",
     desc: "Extra flags for rclone cat (archive downloads).",
-    fromLegacyRemoteFlags: true,
   },
   {
     key: "lsl_extra_flags",
@@ -204,7 +200,7 @@ export async function validateExtraFlags(
 }
 
 /**
- * Backstop for values that bypass the form (an old backup, a hand-edited DB).
+ * Backstop for values that bypass the form (hand-edited settings).
  * One clear run error is raised upstream instead of failing every archive.
  */
 export async function validateStoredExtraFlags(

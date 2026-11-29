@@ -257,6 +257,24 @@ test("an idle accept applies the decision without waiting for a run", async () =
   expect(row?.error_kind).toBeNull();
 });
 
+test("an idle accept promotes review data from tmp_dir", async () => {
+  await seedRun(81);
+  const id = await seedArchive("incoming/idle-tmp.zip", 81, {
+    reviewState: "awaiting_review",
+    totals: [2, 2, 0],
+  });
+  const dataPath = join(dataDir, "scan", ".Rclone-Extractor-tmp", "resume", String(id), "idle-tmp");
+  await store.run("UPDATE archives SET review_data_path = ? WHERE id = ?", [dataPath, id]);
+  const res = await post(`/awaiting-review/${id}/accept`);
+  expect(res.status).toBe(200);
+  const row = await store.get1<{ review_state: string; status: string }>(
+    "SELECT review_state, status FROM archives WHERE id = ?",
+    [id],
+  );
+  expect(row?.review_state).toBe("applied");
+  expect(row?.status).toBe("partially_extracted");
+});
+
 test("an idle accept records a promote failure instead of reporting success", async () => {
   writeFileSync(join(dataDir, "promote_fail"), "");
   await seedRun(90);
@@ -264,10 +282,15 @@ test("an idle accept records a promote failure instead of reporting success", as
     reviewState: "awaiting_review",
     totals: [2, 2, 0],
   });
-  await store.run(
-    "UPDATE archives SET review_data_path = ? WHERE id = ?",
-    [join(dataDir, "app", "awaiting_review", "90", "promote-fail"), id],
+  const dataPath = join(
+    dataDir,
+    "scan",
+    ".Rclone-Extractor-tmp",
+    "resume",
+    String(id),
+    "promote-fail",
   );
+  await store.run("UPDATE archives SET review_data_path = ? WHERE id = ?", [dataPath, id]);
   const res = await post(`/awaiting-review/${id}/accept`);
   expect(res.status).toBe(200);
   const row = await store.get1<{
@@ -282,7 +305,5 @@ test("an idle accept records a promote failure instead of reporting success", as
   expect(row?.review_state).toBe("applied");
   expect(row?.status).toBe("failed");
   expect(row?.error_kind).toBe("promote");
-  expect(row?.review_data_path).toBe(
-    join(dataDir, "app", "awaiting_review", "90", "promote-fail"),
-  );
+  expect(row?.review_data_path).toBe(dataPath);
 });

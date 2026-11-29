@@ -19,7 +19,6 @@ const kind_command: Record<string, RegExp> = {
   extract: /\sarchive extract\b/,
   promote: /\smove\b/,
   other: /\smoveto\b/,
-  unreadable: /\sarchive list\b/,
 };
 
 // Skips are recorded with an error_kind too, but they need no action. Keep
@@ -29,7 +28,6 @@ const info_kinds = new Set([
   "torrent",
   "website",
   "tiny",
-  "unreadable",
   "skip_requested",
 ]);
 
@@ -43,7 +41,6 @@ const kind_class: Record<string, string> = {
   torrent: "info",
   website: "info",
   tiny: "info",
-  unreadable: "info",
   skip_requested: "info",
   extract: "err",
   promote: "err",

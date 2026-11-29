@@ -14,7 +14,6 @@ import {
 } from "../cardui";
 import { formatBytes, formatRate, formatDuration } from "../format";
 import { baseNameOf, stageLabel, stateClass, jobStatusClass, jobPillClass } from "../domain";
-import { resolveOutcome } from "../runs";
 import type { ExtractStats } from "../rclone";
 import { pendingRcloneConfNotice } from "../rclone";
 import { controlsFragment, queueSkipButton } from "../views";
@@ -185,7 +184,7 @@ async function snapshot(): Promise<Snapshot> {
     };
   }
 
-  const outcome = resolveOutcome(row);
+  const outcome = row.outcome ?? "";
   return {
     running: false,
     runId: Number(row.id),

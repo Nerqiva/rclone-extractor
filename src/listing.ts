@@ -39,6 +39,20 @@ export interface ListingItem {
   status: ListingStatus;
 }
 
+/** Total bytes of an archive and every companion volume in its set. */
+export async function archiveTotalSize(path: string, parts: string[]): Promise<number> {
+  const paths = [path, ...parts];
+  if (paths.length === 0) return 0;
+  const marks = paths.map(() => "?").join(", ");
+  const row = await store.get1<{ size: number }>(
+    `SELECT COALESCE(SUM(size), 0) AS size FROM (
+       SELECT MAX(size) AS size FROM archive_listing_items WHERE path IN (${marks}) GROUP BY path
+     )`,
+    paths,
+  );
+  return Number(row?.size ?? 0);
+}
+
 export interface FoundArchive {
   path: string;
   size: number;
@@ -55,12 +69,6 @@ function randomPrefix(used: Set<string>): string {
     if (!used.has(value)) return value;
   }
   throw new Error("could not generate a unique listing prefix");
-}
-
-function canonicalStatus(status: string): ListingStatus {
-  if (status === "extracting") return "processing";
-  if (status === "skipped") return "auto_skipped";
-  return status as ListingStatus;
 }
 
 export async function getListing(scanRoot: string): Promise<Listing | null> {
@@ -117,7 +125,7 @@ export async function replaceListing(
   const archiveByPath = new Map(
     archiveRows.map((row) => [
       row.path,
-      { status: canonicalStatus(row.status), error_kind: row.error_kind },
+      { status: row.status as ListingStatus, error_kind: row.error_kind },
     ]),
   );
   const usedPrefixes = new Set(
@@ -138,7 +146,7 @@ export async function replaceListing(
     }
     preserved.set(item.path, {
       archive_id: item.archive_id,
-      status: canonicalStatus(item.status),
+      status: item.status,
     });
   }
 

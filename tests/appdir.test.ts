@@ -9,7 +9,6 @@ import {
   categories,
   isCategory,
   categoryPath,
-  reviewPath,
   skip_category,
   categoryForSkip,
   type AppDirSpec,
@@ -102,9 +101,7 @@ test("category registry lists every destination and rejects unknown values", () 
     "website_dumps",
     "torrent_dumps",
     "tiny_files",
-    "awaiting_review",
   ]);
-  expect(isCategory("awaiting_review")).toBe(true);
   expect(isCategory("unknown")).toBe(false);
   expect(isCategory(7)).toBe(false);
 });
@@ -147,16 +144,6 @@ test("categoryPath throws on unsafe relative paths and unknown categories", () =
   expect(() => categoryPath(spec, "nope" as never, "x.zip")).toThrow();
 });
 
-test("reviewPath preserves run, archive, and stem segments", () => {
-  expect(reviewPath(local("remote:app"), 12, 7, "archive")).toBe(
-    "remote:app/awaiting_review/12/7/archive",
-  );
-  expect(reviewPath(local("/mnt/app"), 3, 91, "my archive")).toBe(
-    "/mnt/app/awaiting_review/3/91/my archive",
-  );
-  expect(() => reviewPath(local("remote:app"), 1, 2, "../evil")).toThrow();
-});
-
 test("skip reasons map to their destination categories", () => {
   expect(skip_category).toEqual({
     torrent: "torrent_dumps",
@@ -164,12 +151,10 @@ test("skip reasons map to their destination categories", () => {
     tiny: "tiny_files",
     empty: "tiny_files",
     password: "protected_archives",
-    unreadable: "failed_archives/other",
   });
   expect(categoryForSkip("torrent")).toBe("torrent_dumps");
   expect(categoryForSkip("website")).toBe("website_dumps");
   expect(categoryForSkip("tiny")).toBe("tiny_files");
   expect(categoryForSkip("empty")).toBe("tiny_files");
   expect(categoryForSkip("password")).toBe("protected_archives");
-  expect(categoryForSkip("unreadable")).toBe("failed_archives/other");
 });

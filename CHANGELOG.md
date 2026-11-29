@@ -26,8 +26,10 @@ to `main`.
 
 ### Changed
 - **Every archive is extracted before it is classified.** Inspection now uses
-  only `rclone lsf` of the temporary extracted tree. The post-extraction file
-  count feeds the existing 95% awaiting-review rule.
+  only `rclone lsf` of the temporary extracted tree. A failed extraction whose
+  output exceeds 95% of the total archive bytes goes to `awaiting_review`;
+  successful extractions are promoted without a partial check. Review trees
+  stay in the resume dir until a decision is applied.
 - **Archive listing is one toggle.** Configuration → Behaviour now offers a
   single **Archive listing** setting (`reuse_archive_listing`, default on).
   On reuses the listing stored for the scan root; off builds a fresh remote

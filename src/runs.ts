@@ -10,14 +10,3 @@ export async function liveRunIds(): Promise<Set<number>> {
   );
   return new Set(rows.map((r) => Number(r.id)));
 }
-
-
-export function resolveOutcome(row: {
-  outcome: string | null;
-  interrupted: number | null;
-  finished_at: string | null;
-}): string {
-  if (row.outcome && row.outcome !== "") return row.outcome;
-  if (Number(row.interrupted ?? 0) === 1) return "killed";
-  return row.finished_at ? "finished" : "";
-}

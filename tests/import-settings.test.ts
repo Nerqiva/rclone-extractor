@@ -62,24 +62,6 @@ test("unknown setting keys are ignored and known strings are restored", async ()
   ).toBeNull();
 });
 
-test("old trash_subdir backups restore into rclone_extractor_app_dir", async () => {
-  const res = await postImport({ trash_subdir: "legacy-subdir" });
-  expect(res.status).toBe(200);
-  expect(await db.getSetting("rclone_extractor_app_dir")).toBe("legacy-subdir");
-  expect(
-    await db.store.get1("SELECT value FROM settings WHERE key='trash_subdir'"),
-  ).toBeNull();
-});
-
-test("old trash_dir backups restore into rclone_extractor_app_dir", async () => {
-  const res = await postImport({ trash_dir: "legacy-trash" });
-  expect(res.status).toBe(200);
-  expect(await db.getSetting("rclone_extractor_app_dir")).toBe("legacy-trash");
-  expect(
-    await db.store.get1("SELECT value FROM settings WHERE key='trash_dir'"),
-  ).toBeNull();
-});
-
 test("rclone_extractor_app_dir backups restore unchanged", async () => {
   const res = await postImport({ rclone_extractor_app_dir: "/srv/archives/app" });
   expect(res.status).toBe(200);
@@ -119,16 +101,15 @@ test("extra-flag values are checked before storing but do not block a restore", 
   }
 });
 
-test("valid flags, legacy remote_flags mapping and secret encryption survive", async () => {
-  await db.setSetting("move_extra_flags", "");
-  await db.setSetting("cat_extra_flags", "");
+test("valid secret values are encrypted and unknown remote_flags is ignored", async () => {
   const res = await postImport({
     remote_flags: "--transfers 2",
     rclonex_archive_password: "sekret",
   });
   expect(res.status).toBe(200);
-  expect(await db.getSetting("move_extra_flags")).toBe("--transfers 2");
-  expect(await db.getSetting("cat_extra_flags")).toBe("--transfers 2");
+  expect(
+    await db.store.get1("SELECT value FROM settings WHERE key='remote_flags'"),
+  ).toBeNull();
   expect(await db.getSetting("rclonex_archive_password")).toBe("sekret");
   const row = await db.store.get1<{ value: string }>(
     "SELECT value FROM settings WHERE key='rclonex_archive_password'",

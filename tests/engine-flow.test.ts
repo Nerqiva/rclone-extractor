@@ -80,7 +80,6 @@ exit 0
   replaceListing = (await import("../src/listing")).replaceListing;
   await setSetting("scan_root", scanRoot);
   await setSetting("rclone_extractor_app_dir", appDir);
-  await setSetting("remote_flags", "");
 
   const eng = await import("../src/engine");
   runEngine = eng.runEngine;
@@ -257,7 +256,7 @@ test("queued listing items under the app dir are not selected", async () => {
   );
 });
 
-test("resume recovers stale extracting rows", async () => {
+test("resume recovers stale processing rows", async () => {
   await db!.store.run(
     "INSERT OR REPLACE INTO archives(path, size, status, created_at, updated_at) VALUES('stale.zip', 5, 'processing', 't', 't')",
   );

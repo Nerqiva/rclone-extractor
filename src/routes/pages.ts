@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import {
   store,
-  getSetting,
   listAwaitingReview,
   listReviewHistory,
   type review_row,
@@ -13,7 +12,6 @@ import { formatDuration } from "../format";
 import { baseNameOf } from "../domain";
 import { csrfFor } from "./auth";
 import { configForm, controlsFragment } from "../views";
-import { resolveOutcome } from "../runs";
 import { encryptionEnabled } from "../crypto";
 import { engineState } from "../engine";
 import { liveArchiveStates } from "../live";
@@ -220,7 +218,7 @@ pages.get("/logs", async (c) => {
         <button class="btn small" type="submit">View</button>
       </form>`;
 
-  const outcome = resolveOutcome(selected);
+  const outcome = selected.outcome ?? "";
   const reason = selected.interrupted_reason ?? "";
   const outcomeTime = selected.finished_at
     ? ` · ${fmtDisplayTime(String(selected.finished_at), true)}`
@@ -311,7 +309,7 @@ pages.get("/errors", async (c) => {
       <button class="btn small" type="button" data-copy-table="#errorCards">Copy all errors</button>
     </div>
     <div id="errorCards" data-live="${running ? "1" : "0"}">${renderFailureCards(rows)}</div>
-    <h2 class="section-title">Skipped archives ${info("Archives skipped by the built-in rules and by password detection: password protected, website dump, torrent collection, tiny or unreadable. Delete moves the file into its category; Restore returns it to the queue.", "Skipped archives")}</h2>
+    <h2 class="section-title">Skipped archives ${info("Archives skipped by the built-in rules and by password detection: password protected, website dump, torrent collection, tiny. Delete moves the file into its category; Restore returns it to the queue.", "Skipped archives")}</h2>
     ${renderSkipCards(rows)}
     ${renderPasswordList(pwRows)}
     <script src="${asset("copy.js")}" defer></script>`;

@@ -50,7 +50,6 @@ const skip_error_kinds = new Set([
   "tiny",
   "empty",
   "password",
-  "unreadable",
 ]);
 
 type archive_download_row = {

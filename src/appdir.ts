@@ -70,7 +70,6 @@ export const categories = [
   "website_dumps",
   "torrent_dumps",
   "tiny_files",
-  "awaiting_review",
 ] as const;
 
 export type Category = (typeof categories)[number];
@@ -85,22 +84,12 @@ export function categoryPath(spec: AppDirSpec, category: Category, rel: string):
   return `${spec.value}/${category}/${rel}`;
 }
 
-export function reviewPath(
-  spec: AppDirSpec,
-  runId: number,
-  archiveId: number,
-  stem: string,
-): string {
-  return categoryPath(spec, "awaiting_review", `${runId}/${archiveId}/${stem}`);
-}
-
 export type SkipCategoryReason =
   | "empty"
   | "torrent"
   | "website"
   | "tiny"
-  | "password"
-  | "unreadable";
+  | "password";
 
 export const skip_category: Record<SkipCategoryReason, Category> = {
   torrent: "torrent_dumps",
@@ -108,7 +97,6 @@ export const skip_category: Record<SkipCategoryReason, Category> = {
   tiny: "tiny_files",
   empty: "tiny_files",
   password: "protected_archives",
-  unreadable: "failed_archives/other",
 };
 
 export function categoryForSkip(reason: SkipCategoryReason): Category {

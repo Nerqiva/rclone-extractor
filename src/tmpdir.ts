@@ -75,6 +75,15 @@ export function tmpTopSegment(spec: TmpDirSpec): string | null {
   return idx === -1 ? spec.value : spec.value.slice(0, idx);
 }
 
+/** True when a path relative to the scan root sits inside the tmp dir. */
+export function isTmpDirPath(rel: string, spec: TmpDirSpec | null): boolean {
+  if (!spec || spec.kind !== "relative") return false;
+  const path = norm(rel);
+  const tmp = norm(spec.value);
+  if (!path || !tmp) return false;
+  return path === tmp || path.startsWith(`${tmp}/`);
+}
+
 /** Directory holding all in-flight extraction data for one run. */
 export function tmpRunDir(tmpRoot: string, runId: number): string {
   return `${tmpRoot}/run_${runId}`;

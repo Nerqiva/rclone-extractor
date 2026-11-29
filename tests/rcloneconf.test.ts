@@ -21,7 +21,7 @@ test("accepts base64 with whitespace", () => {
   expect(result.text).toBe(CONF);
 });
 
-test("accepts legacy plain INI", () => {
+test("accepts plain INI", () => {
   const result = normalizeRcloneConf(CONF);
   expect(result.ok).toBe(true);
   if (!result.ok) return;

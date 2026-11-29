@@ -3,7 +3,7 @@
 How to run the app locally end-to-end with a throwaway rclone remote and
 seeded archives. The same setup used during development. Everything lives
 under one scratch directory; deleting it removes all traces (database,
-logs, extracted files, trash).
+logs, extracted files, categorized archives).
 
 Requires: `bun`, `rclone`, `python3`, and a free port.
 
@@ -34,14 +34,15 @@ with zipfile.ZipFile(root + "/site-backup.zip", "w") as z:
     z.writestr("styles.css", "body{}")
     z.writestr("app.js", "console.log(1)")
 with zipfile.ZipFile(root + "/empty-dump.zip", "w"):
-    pass                                      # skipped: unreadable
+    pass                                      # skipped: empty
 with open(root + "/broken-download.zip", "wb") as f:
-    f.write(b"PK\x03\x04" + b"\x00" * 60)     # skipped: unreadable
+    f.write(b"PK\x03\x04" + b"\x00" * 60)     # fails extraction: corrupted
 ```
 
 Expected result after one run: `photos-backup` done (archive ends up in
-`incoming/trash/`), the rest skipped with reasons `tiny` / `website` /
-`unreadable`.
+`<app_dir>/complete_extraction/incoming/`), the small and website archives
+skipped with reasons `tiny` / `website` / `empty`, and the broken archive
+failed as `corrupted`.
 
 ## 3. Run the app
 

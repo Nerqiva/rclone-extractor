@@ -152,16 +152,9 @@ docker run -d --name rclone-extractor \
 ```
 
 When `DATABASE_URL` is set, Postgres is used and the schema is created
-automatically on first boot. Existing databases are migrated automatically on
-boot as well (currently: the `runs.interrupted` flag, and the newer
-`outcome`/`error_kind` columns. Runs closed by crash recovery before them
-read as **Killed**. The `runs.last_archive` / `runs.last_command` columns
-that keep the in-flight archive and command after an interruption, the
-dropped legacy `logs` table, and the dropped `log_lines.seq` /
-`sessions.created_at` columns). Index DDL failures
-during schema install are logged and skipped rather than crashing the
-process; a critical table that is missing or unreadable fails with a clear
-error naming it.
+automatically on first boot. Index DDL failures during schema install are
+logged and skipped rather than crashing the process; a critical table that is
+missing or unreadable fails with a clear error naming it.
 
 ### Deploy on SnapDeploy (containers)
 
@@ -324,8 +317,7 @@ this run, and **Add** puts it back. The choice is in memory only and is cleared
 when the run ends. The **Skip archive** button on an in-flight card targets only
 that archive. **Stop** lets in-flight archives finish; **Force stop** kills all
 active processes and re-queues every in-flight archive. After a skip is accepted,
-the controls show **Skipping listing…** or the job card shows **Skipping…**, so
-a later poll does not bring the button back.
+the job card shows **Skipping…**, so a later poll does not bring the button back.
 
 ### Environment variables
 
@@ -368,7 +360,7 @@ a later poll does not bring the button back.
 | `rclonex_archive_password_enabled` + `rclonex_archive_password` | Password for encrypted RAR/7Z archives (multivolume sets included), off by default. It is exported as `RCLONE_ARCHIVE_PASSWORD` to rclonex during extraction, never passed in argv or written to the command log. The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
 | `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. `0` fetches only the requested span and retains nothing between reads, which can slow ZIP. Native 7z and RAR memory comes from the archive dictionary, not this flag. Budget the dictionary size plus 35 to 45 MiB. The 7-Zip 26.06 engine works with a 64 MiB dictionary on memory-limited systems, 128 MiB for a balance, and 512 MiB only when about 550 MiB of decompression RAM is available. The Configuration page asks for MB/GB. |
 | `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. Sorting covers the whole scan before `queue_max` selects the run, so a size sort can pick archives listed late. |
-| `rclone_extractor_app_dir` | Root directory for processed archives. Required, with no default. A local value must start with `/`; a remote value must be `name:path`, such as `remote:extractor`. Relative values such as `.Trash` are rejected. Runs abort with `app_dir_not_configured` until it is set. Each destination appends the archive path relative to `scan_root`. Categories: `complete_extraction`, `partial_extraction`, `failed_archives/corrupted_archives`, `failed_archives/other`, `protected_archives`, `website_dumps`, `torrent_dumps`, `tiny_files`, `awaiting_review`. The whole app directory is excluded from scanning when it sits inside `scan_root`. |
+| `rclone_extractor_app_dir` | Root directory for processed archives. Required, with no default. A local value must start with `/`; a remote value must be `name:path`, such as `remote:extractor`. Relative values such as `.Trash` are rejected. Runs abort with `app_dir_not_configured` until it is set. Each destination appends the archive path relative to `scan_root`. Categories: `complete_extraction`, `partial_extraction`, `failed_archives/corrupted_archives`, `failed_archives/other`, `protected_archives`, `website_dumps`, `torrent_dumps`, `tiny_files`. The whole app directory is excluded from scanning when it sits inside `scan_root`. |
 | `tmp_dir` | Where rclone extracts archives temporarily (default `.Rclone-Extractor-tmp`). A relative path resolves inside `scan_root`; use `remote:path/to/dir` or `/abs/local/path` to extract elsewhere. Extraction output that may be resumed lives under `<tmp_dir>/resume/<queue-id>/<stem>`. |
 | `inspection_delay_minutes` | Wait before inspecting an extracted tree while extraction is still running, in whole minutes `0`–`1440` (default `10`). At that point one `rclone lsf` lists that job's temp tree; a tree that matches a skip rule stops that archive only. `0` disables the in-flight check; the check after extraction always runs. |
 | `rclone_conf` | Base64-encoded rclone config (encrypted at rest). Falls back to the `RCLONE_CONF` environment variable when empty. When set, it is written to `/app/data/rclone.conf` before rclone runs. If that path is not writable for any reason, it is written to `/tmp/app/data/rclone.conf` instead (warning in the server log and a toast). Otherwise the file at `/app/data/rclone.conf` (e.g. a mounted rclone.conf) is used as-is. |
@@ -500,9 +492,9 @@ skipped after extraction, on an inspection verdict, or on a skip request / stop.
 A startup sweep removes resume dirs older than 24 hours or tied to archives
 that are no longer eligible for retry. It leaves archives awaiting review
 alone. A skip request or hard stop during a cooldown aborts the wait and
-re-queues the archive; a soft stop waits it out. Password, website/torrent,
-empty and unreadable archives are never resurrected by a retry. The preserved tree under `awaiting_review` is kept until its decision
-is applied. The per-archive **Skip archive** button on the job card works at
+re-queues the archive; a soft stop waits it out. Password, tiny, website/torrent
+and empty archives are never resurrected by a retry. A tree awaiting review stays
+in its resume dir until the decision is applied. The per-archive **Skip archive** button on the job card works at
 every stage up to the category move; it is hidden once that stage begins.
 
 The listing is spawned with `--fast-list` (fewer transactions on remotes that
@@ -524,7 +516,7 @@ a relative path is resolved under `<ROOT>`, while `remote:path/to/dir` or
 `<TMPDIR>/resume/<archiveid>/<stem>`, so a retry reuses the same tree and two
 archives with the same filename cannot collide. The maintenance/boot sweep
 removes stale resume trees whose archive is no longer eligible for retry. It
-keeps data under `app_dir/awaiting_review`. Anything else is left alone,
+keeps trees whose archive is awaiting a review decision. Anything else is left alone,
 including directories owned by a live instance on shared Postgres.
 
 Each `*_extra_flags` field is appended only to its own subcommand. Nothing
@@ -564,8 +556,8 @@ the run log with the attempt number and cooldown seconds.
 Directories matching the app's run layout (`run_<digits>/`, as created
 under `tmp_dir`) are purged automatically at boot, at the start of every run,
 and at the end of a run; non-empty directories are removed with `rclone
-purge`. Preserved trees under `app_dir/awaiting_review` are never deleted while
-a decision is pending. Anything else inside `tmp_dir` is never deleted. It is
+purge`. Preserved trees under `<TMPDIR>/resume/<archiveid>/<stem>` are never
+deleted while a decision is pending. Anything else inside `tmp_dir` is never deleted. It is
 left alone and only logged. The Configuration page also has a **Clear tmp
 directory** maintenance action.
 
@@ -640,7 +632,7 @@ TAR; there is no toggle.
   `/usr/local/bin` as an offline floor. `RCLONE_BIN` / `RCLONEX_BIN` set by
   the operator always win. For manual installs that keep the 7-Zip library in
   another directory, set `RCLONE_7ZIP_LIB` to its path. The config page shows
-  an rclonex version row when the feature is enabled.
+  an rclonex version row.
 
 ### Content filters
 
@@ -687,31 +679,26 @@ output at all likewise get a single `exit N (no output)` diagnostic line.
 
 ### Archive failure handling and review
 
-An archive whose extraction falls short is classified by its file counts.
-`files_total` comes from the `rclone lsf` listing of the extracted tree and
-`files_extracted` from the rclonex result line. `files_failed` is
-`files_total - files_extracted`, never negative. ISO has no listable file
-count, so ISO failures always auto-fail.
+RcloneX never reports success for a partially extracted archive, so only a
+failed extraction is checked for partial data. File counts are never compared
+for that decision.
 
-- After a successful extraction, a file count of at least 95% of the files
-  found in the extracted tree puts the archive in `awaiting_review`. The source
-  archive stays in place and the extracted tree is preserved at
-  `<app_dir>/awaiting_review/<run_id>/<archive_id>/<stem>`. The worker does not
-  wait. It continues with other archives.
+- A successful extraction is promoted and its archive moves to
+  `complete_extraction`. The content rules still apply to the extracted tree.
 - When every extraction attempt fails without a password error, the app lists
   the extracted tree once more and sums its file sizes. More than 95% of the
-  archive's size (from the stored listing) puts the archive in
-  `awaiting_review`; 95% or less moves it to
-  `failed_archives/corrupted_archives` with status `failed`. No size comparison
-  is made for a successful extraction.
-- A failure ratio above 5% moves the archive to
-  `failed_archives/corrupted_archives` with status `failed`. Other failures move
-  it to `failed_archives/other`.
+  total size of the archive and all its companion volumes (from the stored
+  listing) puts the archive in `awaiting_review`. The extracted tree stays at
+  `<TMPDIR>/resume/<archiveid>/<stem>` and the source archive stays in place.
+  The worker does not wait. It continues with other archives. At 95% or less,
+  the tree is purged and the archive moves to
+  `failed_archives/corrupted_archives` with status `failed`.
+- Other extraction failures move to `failed_archives/other`.
 - Pending decisions are applied before the worker picks new work. A decision
   committed but not applied is recovered at run start. Neither path extracts
   the archive again.
 - Accepting a review promotes the preserved tree, moves the archive to
-  `partial_extraction`, sets status `done`, and clears `error_kind`. Rejecting
+  `partial_extraction`, sets status `partially_extracted`, and clears `error_kind`. Rejecting
   it discards the preserved tree, moves the archive to
   `failed_archives/corrupted_archives`, sets status `failed`, and records
   `error_kind = review_rejected`. Both actions answer HTTP 200. Each review is
@@ -943,12 +930,12 @@ src/
   passwordrows.ts  password-protected rows (Errors page section)
   archiverows.ts   per-run archive rows (Logs page, Archives tab)
   downloads.ts     in-flight archive-download registry
-  runs.ts          run-outcome resolution (legacy interrupted-flag fallback)
+  runs.ts          live-run id tracking
   routes/
-    pages.ts       GET /  /config  /logs  /errors
+    pages.ts       GET /  /config  /logs  /errors  /awaiting-review
     auth.ts        login/logout, DB sessions, CSRF middleware
     dashboard.ts   GET /dashboard/fragment (progress panel poll target)
-    actions.ts     POST /run/start  /run/stop  /run/skip  /run/queue-toggle  /config  /config/rclonex-clear
+    actions.ts     POST /run/start  /run/stop  /run/skip  /run/queue-toggle  /config  /config/rclonex-clear  /awaiting-review/:id/accept  /awaiting-review/:id/reject
     logsapi.ts     GET /logs/fragment  /errors/fragment  /logs/archives-fragment  + downloads
     data.ts        POST /export  POST /import
 public/
@@ -1001,10 +988,9 @@ On the Configuration page:
   `log_lines_truncated` when capped). Text log downloads also take the most
   recent 50,000 lines and report truncation with an `X-Log-Truncated` response
   header; the downloaded file stays raw. Secrets
-  (`rclone.conf`, `database_url`) are included only if
-  you tick *include secrets*; they are re-encrypted with the current key on
-  import. A legacy `password` setting in an old export is ignored on import;
-  so are the `logs` table rows present in pre-cleanup exports.
+  (`rclone.conf`, `database_url`, `rclonex_archive_password`) are included
+  only if you tick *include secrets*; they are re-encrypted with the current
+  key on import. Unknown keys are ignored on import.
 - **Import** reads a previously exported JSON and merges it into the active
   database.
 - Both actions run in place: a spinner shows progress and a toast reports the
