@@ -12,9 +12,6 @@ let getSetting: typeof import("../src/db").getSetting;
 let setSetting: typeof import("../src/db").setSetting;
 let readAll: typeof import("../src/log").readAll;
 
-// This suite asserts trash-exclusion behavior, so pin the trash dir.
-const TRASH = "trash";
-
 beforeAll(async () => {
   const base = mkdtempSync(join(tmpdir(), "rx-s3-"));
   process.env.DATA_DIR = base;
@@ -24,10 +21,12 @@ beforeAll(async () => {
   mkdirSync(binDir, { recursive: true });
   const scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
+  const appDir = join(scanRoot, "app");
 
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   echo "./a/b.zip;100000"
   echo "./a/c.zip;100000"
@@ -36,7 +35,7 @@ if [ "$1" = "lsf" ]; then
   echo "./tiny.zip;100000"
   echo "./empty.zip;100000"
   echo "./corrupt.zip;100000"
-  echo "./trash/old.zip;100000"
+  echo "./app/legacy/old.zip;100000"
   exit 0
 fi
 if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
@@ -74,8 +73,8 @@ exit 0
   getSetting = db.getSetting;
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", appDir);
   await setSetting("remote_flags", "");
-  await setSetting("trash_dir", TRASH);
 
   const eng = await import("../src/engine");
   runEngine = eng.runEngine;
@@ -108,8 +107,7 @@ test("engine processes archives", async () => {
   expect(kindByPath.get("tiny.zip")).toBe("tiny");
   expect(kindByPath.get("empty.zip")).toBe("empty");
   expect(kindByPath.get("corrupt.zip")).toBe("unreadable");
-  // Archives under the trash subdir are never queued
-  expect(rows.some((r) => r.path.startsWith("trash/"))).toBe(false);
+  expect(rows.some((r) => r.path.startsWith("app/"))).toBe(false);
   expect(engineState.done).toBe(1);
   expect(engineState.skipped).toBe(6);
   expect(await getSetting("scan_root")).toBeTruthy();
@@ -230,18 +228,17 @@ test("done paths are re-queued on a later run", async () => {
   expect(row?.status).toBe("done");
 });
 
-test("pre-existing queued rows in the trash subdir are not selected", async () => {
+test("pre-existing queued rows under the app dir are not selected", async () => {
   await db!.store.run(
-    "INSERT OR REPLACE INTO archives(path, size, status, created_at, updated_at) VALUES('trash/legacy.zip', 1, 'queued', 't', 't')",
+    "INSERT OR REPLACE INTO archives(path, size, status, created_at, updated_at) VALUES('app/legacy.zip', 1, 'queued', 't', 't')",
   );
   await runEngine();
-  // Only a/b.zip (done, re-queued) counts; the trash row stays queued and is ignored.
   expect(engineState.total).toBe(1);
   const row = await db!.store.get1<{ status: string }>(
-    "SELECT status FROM archives WHERE path='trash/legacy.zip'",
+    "SELECT status FROM archives WHERE path='app/legacy.zip'",
   );
   expect(row?.status).toBe("queued");
-  await db!.store.run("DELETE FROM archives WHERE path='trash/legacy.zip'");
+  await db!.store.run("DELETE FROM archives WHERE path='app/legacy.zip'");
 });
 
 test("resume recovers stale extracting rows", async () => {

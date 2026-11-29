@@ -1,8 +1,39 @@
 import { baseNameOf, dirOfRel } from "./domain";
-import { liveRunIds, STALE_MS } from "./runs";
+import { liveRunIds, stale_ms } from "./runs";
 import { Logger, insertLogLines } from "./log";
-import { store, getSetting, setSetting, allSettings } from "./db";
-import { Rclone, killActiveProcs, writeRunConfSnapshot, deleteRunConfSnapshot, isSpawnFailure, type ExtractStats, type Outcome } from "./rclone";
+import {
+  store,
+  getSetting,
+  setSetting,
+  allSettings,
+  listPendingReviews,
+  claimReviewDecision,
+  markReviewApplied,
+  resetReviewApplying,
+  setAwaitingReview,
+} from "./db";
+import {
+  Rclone,
+  killActiveProcs,
+  writeRunConfSnapshot,
+  deleteRunConfSnapshot,
+  isSpawnFailure,
+  type ExtractStats,
+  type Outcome,
+  type RcloneRef,
+} from "./rclone";
+import {
+  app_dir_setting_key,
+  parseAppDir,
+  appDirRel,
+  isAppDirPath,
+  categoryPath,
+  categoryForSkip,
+  reviewPath,
+  type AppDirSpec,
+  type Category,
+  type SkipCategoryReason,
+} from "./appdir";
 import { validateStoredExtraFlags } from "./extraflags";
 import {
   tmpRootPath,
@@ -10,29 +41,22 @@ import {
   tmpResumeDir,
   tmpResumeStemDir,
   tmpTopSegment,
-  RESUME_TTL_MS,
+  resume_ttl_ms,
 } from "./tmpdir";
 import { loadTmpDirSettings } from "./tmpsweep";
 import { isArchiveDownloading } from "./downloads";
 import {
-  isTrashPath,
-  normalizeRel,
-  escapeLike,
   createArchiveStats,
   addArchiveEntry,
   classifyArchive,
   describeArchiveStats,
   stem,
   isSafeRel,
-  parseTrashDir,
-  trashArchivePath,
-  trashDirRel,
   isRclonexFormat,
   archiveFamily,
   archiveVolumeOf,
   parseArchiveParts,
   namesRelated,
-  TRASH,
   type SkipReason,
 } from "./archive";
 
@@ -90,8 +114,6 @@ export interface JobState {
   // rest of the run; the flag dies with the run, so the DB row stays queued.
   queueSkipped: boolean;
   groupKey: string | null;
-  // Companion volumes of this set, in volume order. The first volume alone
-  // drives extraction; every part is trashed together when it finishes.
   parts: string[];
   finishedAt: string;
 }
@@ -205,7 +227,7 @@ export async function performPasswordMove(
   if (del ? row.status === "deleted" : row.status !== "deleted") {
     return {
       kind: "rejected",
-      message: del ? "Already in trash." : "Archive is not in trash.",
+      message: del ? "Already in its category." : "Archive is not in a category.",
       level: "ok",
     };
   }
@@ -225,16 +247,17 @@ export async function performPasswordMove(
       level: "err",
     };
   }
-  const trashSpec = parseTrashDir((await getSetting("trash_dir", TRASH)) ?? TRASH);
-  if (!trashSpec) {
-    return { kind: "rejected", message: "trash_dir is invalid.", level: "err" };
+  const appSpec = parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "");
+  if (!appSpec) {
+    return { kind: "rejected", message: "rclone_extractor_app_dir is invalid.", level: "err" };
   }
   const ref = { scope: "archive" as const, refId: id, kind: "extract" as const };
   const rc = await Rclone.fromSettings();
+  const category = categoryForSkip("password");
   const pairs = rels.map((r) => {
-    const inTrash = trashArchivePath(trashSpec, r, rc.root);
+    const inCategory = categoryPath(appSpec, category, r);
     const inRoot = `${rc.root}/${r}`;
-    return del ? { src: inRoot, dest: inTrash } : { src: inTrash, dest: inRoot };
+    return del ? { src: inRoot, dest: inCategory } : { src: inCategory, dest: inRoot };
   });
   if (!del) {
     const absent = [];
@@ -242,8 +265,6 @@ export async function performPasswordMove(
       if ((await rc.existsFullPath(p.src)) === false) absent.push(p);
     }
     if (absent.length === pairs.length) {
-      // Every trash copy is gone; the row can never be restored. Drop it only
-      // on confirmed absences: a failed lsl must not destroy the archive row.
       await store.run("DELETE FROM log_lines WHERE scope='archive' AND ref_id = ?", [id]);
       await store.run("DELETE FROM archives WHERE id = ?", [id]);
       return { kind: "dropped" };
@@ -251,7 +272,7 @@ export async function performPasswordMove(
     if (absent.length > 0) {
       return {
         kind: "rejected",
-        message: "Some parts are no longer in the trash; the set cannot be restored as one archive.",
+        message: "Some parts are no longer in their category; the set cannot be restored as one archive.",
         level: "err",
       };
     }
@@ -262,7 +283,7 @@ export async function performPasswordMove(
       return {
         kind: "rejected",
         message: del
-          ? `The trash already contains ${p.dest}. Remove it before deleting.`
+          ? `The category already contains ${p.dest}. Remove it before deleting.`
           : `A file now exists at ${p.dest}. Remove it before restoring.`,
         level: "err",
       };
@@ -284,7 +305,7 @@ export async function performPasswordMove(
       }
       return {
         kind: "rejected",
-        message: `${del ? "Move to trash" : "Restore"} failed (exit ${res.code}) for ${p.dest}: ${detail}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`,
+        message: `${del ? "Move to category" : "Restore"} failed (exit ${res.code}) for ${p.dest}: ${detail}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`,
         level: "err",
       };
     }
@@ -410,14 +431,12 @@ export function requestSkipInspection(id?: number): boolean {
   return true;
 }
 
-// Once the archive is being moved to trash there is no safe unwind: the
-// source file is already half-moved. Earlier stages remain skippable.
-const NO_SKIP_PHASES = ["Moving to trash"];
+const no_skip_phases = ["Moving to category"];
 
 export function requestSkipArchive(id?: number): boolean {
   if (!engineState.running || engineState.stage !== "extracting") return false;
   const job = activeJobForSkip(id);
-  if (!job || NO_SKIP_PHASES.includes(job.phase)) return false;
+  if (!job || no_skip_phases.includes(job.phase)) return false;
   job.skipArchive = true;
   killActiveProcs(job.id);
   return true;
@@ -444,13 +463,129 @@ class ArchiveSkipRequested extends Error {
 }
 
 function throwIfSkipArchive(job: JobState): void {
-  if (engineState.forceStop || (job.skipArchive && !NO_SKIP_PHASES.includes(job.phase))) {
+  if (engineState.forceStop || (job.skipArchive && !no_skip_phases.includes(job.phase))) {
     throw new ArchiveSkipRequested();
   }
 }
 
 function now(): string {
   return new Date().toISOString();
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
+type CategoryMove = Outcome & { sourceMissing: boolean };
+
+async function moveRelsToCategory(
+  rc: Rclone,
+  spec: AppDirSpec,
+  category: Category,
+  rels: string[],
+  ref: RcloneRef,
+  onStats?: (stats: ExtractStats) => void,
+): Promise<CategoryMove> {
+  for (const rel of rels) {
+    if (!isSafeRel(rel)) {
+      return {
+        code: 1,
+        tail: [],
+        stderr: `unsafe archive path refused: ${JSON.stringify(rel)}`,
+        command: "",
+        sourceMissing: false,
+      };
+    }
+    if ((await rc.existsPath(rel)) === false) {
+      return {
+        code: 4,
+        tail: [],
+        stderr: `source missing: ${rel}`,
+        command: "",
+        sourceMissing: true,
+      };
+    }
+  }
+  const moved = await rc.moveToCategory(rels, spec, category, ref, onStats);
+  return { ...moved, sourceMissing: moved.code === 3 || moved.code === 4 };
+}
+
+export async function applyPendingReviewDecisions(): Promise<number> {
+  const rows = await listPendingReviews();
+  if (rows.length === 0) return 0;
+  const appSpec = parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "");
+  if (!appSpec) return 0;
+  let rc: Rclone;
+  try {
+    rc = await Rclone.fromSettings();
+  } catch {
+    return 0;
+  }
+  let applied = 0;
+  for (const row of rows) {
+    if (!(await claimReviewDecision(row.id))) continue;
+    const ref: RcloneRef = { scope: "archive", refId: row.id, kind: "extract" };
+    try {
+      const rel = String(row.path);
+      if (!isSafeRel(rel)) {
+        await markReviewApplied(row.id, "failed", "unsafe_path");
+        applied++;
+        continue;
+      }
+      const rels = [rel, ...parseArchiveParts(row.parts)];
+      if (row.review_decision === "accept") {
+        const dataPath = String(row.review_data_path ?? "");
+        if (dataPath && (await rc.existsFullPath(dataPath)) === true) {
+          const appRel = appDirRel(appSpec, (await getSetting("scan_root", "")) ?? "");
+          const top = appRel ? appRel.split("/")[0] : null;
+          const promoted = await rc.promote(rel, dataPath, ref, top);
+          if (promoted.code !== 0) {
+            await markReviewApplied(row.id, "failed", "promote");
+            applied++;
+            continue;
+          }
+        }
+        const moved = await moveRelsToCategory(
+          rc,
+          appSpec,
+          "partial_extraction",
+          rels,
+          ref,
+        );
+        if (moved.sourceMissing) {
+          await markReviewApplied(row.id, "failed", "source_missing");
+        } else if (moved.code !== 0) {
+          await markReviewApplied(row.id, "failed", "other");
+        } else {
+          await markReviewApplied(row.id, "done", null);
+        }
+      } else {
+        const dataPath = String(row.review_data_path ?? "");
+        if (dataPath) await rc.purge(dataPath, ref);
+        const moved = await moveRelsToCategory(
+          rc,
+          appSpec,
+          "failed_archives/corrupted_archives",
+          rels,
+          ref,
+        );
+        if (moved.sourceMissing) {
+          await markReviewApplied(row.id, "failed", "source_missing");
+        } else {
+          await markReviewApplied(row.id, "failed", "review_rejected");
+        }
+      }
+      applied++;
+    } catch {
+      await store
+        .run(
+          "UPDATE archives SET review_state='pending' WHERE id=? AND review_state='applying'",
+          [row.id],
+        )
+        .catch(() => {});
+    }
+  }
+  return applied;
 }
 
 /** Mirror the active job's phase and command into the scalar controls view. */
@@ -477,7 +612,7 @@ function setActivity(label: string, job?: JobState | null): void {
 // rardecode's errors, and the generic encrypted-archive phrase. Anything
 // else (e.g. an ISO flagged "use --archive-password") is NOT a password
 // problem and must not be parked as skipped(password).
-const PASSWORD_ERROR =
+const password_error =
   /password required|incorrect password|wrong password|archive is encrypted/i;
 
 function clampQueueMax(raw: string | undefined): number {
@@ -487,14 +622,14 @@ function clampQueueMax(raw: string | undefined): number {
 }
 
 /** Upper bound on simultaneous extraction workers; shared by form and engine. */
-export const MAX_CONCURRENCY = 8;
+export const max_concurrency = 8;
 
 /** Strict parse for the config form. Null means "reject, do not silently clamp". */
 export function parseConcurrency(raw: string): number | null {
   const text = raw.trim();
   if (!/^\d+$/.test(text)) return null;
   const n = Number(text);
-  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_CONCURRENCY) return null;
+  if (!Number.isSafeInteger(n) || n < 1 || n > max_concurrency) return null;
   return n;
 }
 
@@ -508,8 +643,8 @@ export function parseCooldownSeconds(raw: string | null | undefined): number | n
   return n;
 }
 
-export const MAX_RETRIES = 3;
-export type RetryPolicy = { baseMs: number; maxRetries: typeof MAX_RETRIES };
+export const max_retries = 3;
+export type RetryPolicy = { baseMs: number; maxRetries: typeof max_retries };
 
 /** Cooldowns for retries 1, 2 and 3: base, twice base, four times base. */
 export function retryDelays(baseMs: number): readonly [number, number, number] {
@@ -595,7 +730,7 @@ function clampArchiveSize(raw: string | undefined): number {
 // Reading the cancel flag once per listed line would put a database round
 // trip on the hot path (and, on Postgres, a pool checkout). Poll at most
 // twice a second; a stop therefore takes effect within ~500ms.
-const CANCEL_CACHE_MS = 500;
+const cancel_cache_ms = 500;
 let cancelCache = { at: 0, value: "0" };
 
 function resetCancelCache(): void {
@@ -605,12 +740,12 @@ function resetCancelCache(): void {
 // Run heartbeat. recoverStale only reclaims runs whose heartbeat is older
 // than its staleness threshold, so a second instance never closes a live
 // peer's run. Throttled: one write per 30 s is plenty.
-const TOUCH_THROTTLE_MS = 30_000;
+const touch_throttle_ms = 30_000;
 let lastTouchAt = 0;
 
 async function touchRun(runId: number): Promise<void> {
   const nowMs = Date.now();
-  if (nowMs - lastTouchAt < TOUCH_THROTTLE_MS) return;
+  if (nowMs - lastTouchAt < touch_throttle_ms) return;
   lastTouchAt = nowMs;
   try {
     await store.run("UPDATE runs SET last_touch_at = ? WHERE id = ?", [
@@ -642,7 +777,7 @@ async function markRunTouch(archiveId: number, runId: number): Promise<void> {
 
 async function cancelRequestedCached(): Promise<boolean> {
   const nowMs = Date.now();
-  if (nowMs - cancelCache.at >= CANCEL_CACHE_MS) {
+  if (nowMs - cancelCache.at >= cancel_cache_ms) {
     cancelCache = {
       at: nowMs,
       value: (await getSetting("cancel", "0")) ?? "0",
@@ -651,20 +786,12 @@ async function cancelRequestedCached(): Promise<boolean> {
   return cancelCache.value === "1";
 }
 
-/**
- * An archive whose copy is already in trash AND whose source is gone was
- * fully processed: the crash or skip landed between trash() and the
- * done-UPDATE. Every volume of a set must satisfy this; a source that came
- * back is a new upload, so a stale trash copy must not finalize it.
- * Inconclusive probes are not evidence either way. Returns true when it
- * settled the archive.
- */
-async function settleArchiveIfInTrash(
+async function settleArchiveIfInCategory(
   archiveId: number,
   rels: string[],
   rc: Rclone,
-  trash: TrashDirSpec,
-  scanRoot: string,
+  spec: AppDirSpec,
+  category: Category,
   logLine: string,
 ): Promise<boolean> {
   if (rels.length === 0) return false;
@@ -672,7 +799,7 @@ async function settleArchiveIfInTrash(
     if (!isSafeRel(rel)) return false;
     try {
       if ((await rc.existsPath(rel)) !== false) return false;
-      if ((await rc.existsFullPath(trashArchivePath(trash, rel, scanRoot))) !== true) {
+      if ((await rc.existsFullPath(categoryPath(spec, category, rel))) !== true) {
         return false;
       }
     } catch {
@@ -690,48 +817,40 @@ async function settleArchiveIfInTrash(
   return true;
 }
 
-/**
- * Archives whose trash copy exists were fully processed. The crash happened
- * between trash() and the done-UPDATE. Finalize them as done instead of
- * re-queueing into a permanent extract failure. Only ever called with the
- * ids of archives this recovery owns (see recoverStale).
- */
-async function settleTrashMovedArchives(ids: number[]): Promise<number> {
+async function settleCategoryMovedArchives(ids: number[]): Promise<number> {
   if (ids.length === 0) return 0;
   const ph = ids.map(() => "?").join(", ");
   const rows = await store.query<{
     id: number | string;
     path: string;
     parts: string;
-    run_trash: string | null;
+    run_app: string | null;
   }>(
-    `SELECT a.id, a.path, a.parts, r.trash_dir AS run_trash
+    `SELECT a.id, a.path, a.parts, r.rclone_extractor_app_dir AS run_app
      FROM archives a LEFT JOIN runs r ON r.id = a.last_run_id
      WHERE a.status='extracting' AND a.id IN (${ph})`,
     ids,
   );
   if (rows.length === 0) return 0;
-  // Legacy runs have no stored value; those fall back to the current setting.
-  const fallback = parseTrashDir((await getSetting("trash_dir", TRASH)) ?? TRASH);
-  const scanRoot = (await getSetting("scan_root", "")) ?? "";
+  const fallback = parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "");
   let rc: Rclone;
   try {
     rc = await Rclone.fromSettings();
   } catch {
-    return 0; // remote unreachable; fall back to plain re-queue
+    return 0;
   }
   let settled = 0;
   for (const row of rows) {
-    const trash = parseTrashDir(row.run_trash ?? "") ?? fallback;
-    if (!trash) continue;
+    const spec = parseAppDir(String(row.run_app ?? "")) ?? fallback;
+    if (!spec) continue;
     if (
-      await settleArchiveIfInTrash(
+      await settleArchiveIfInCategory(
         Number(row.id),
         [String(row.path), ...parseArchiveParts(row.parts)],
         rc,
-        trash,
-        scanRoot,
-        "recovered: archive was already moved to trash; finalized as done",
+        spec,
+        "complete_extraction",
+        "recovered: archive was already moved to its category; finalized as done",
       )
     ) {
       settled++;
@@ -741,7 +860,7 @@ async function settleTrashMovedArchives(ids: number[]): Promise<number> {
 }
 
 // One delayed re-check at most: a crash seconds before a replica boots must
-// still be reclaimed once it goes quiet for STALE_MS, instead of sitting in
+// still be reclaimed once it goes quiet for stale_ms, instead of sitting in
 // 'extracting' forever (boot/start recovery only runs at those moments).
 let recheckPending = false;
 
@@ -760,9 +879,9 @@ export async function recoverStale(
   recoverArchives = true,
   reason = "previous process exited mid-run (crash or kill)",
   excludeRunId = -1,
-  settleTrash = false,
+  settleCategory = false,
 ): Promise<number> {
-  const cutoffIso = new Date(Date.now() - STALE_MS).toISOString();
+  const cutoffIso = new Date(Date.now() - stale_ms).toISOString();
   const unfinished = await store.query<{
     id: number | string;
     started_at: string | null;
@@ -794,10 +913,10 @@ export async function recoverStale(
     const ownedIds = owned.map((a) => Number(a.id));
     const ph = ownedIds.map(() => "?").join(", ");
     if (recoverArchives) {
-      if (settleTrash) {
-        const settled = await settleTrashMovedArchives(ownedIds);
+      if (settleCategory) {
+        const settled = await settleCategoryMovedArchives(ownedIds);
         if (settled > 0) {
-          console.log(`recoverStale: finalized ${settled} archive(s) already in trash as done`);
+          console.log(`recoverStale: finalized ${settled} archive(s) already in a category as done`);
         }
       }
       await store.run(
@@ -823,8 +942,8 @@ export async function recoverStale(
     recheckPending = true;
     const t = setTimeout(() => {
       recheckPending = false;
-      void recoverStale(recoverArchives, reason, excludeRunId, settleTrash).catch(() => {});
-    }, STALE_MS);
+      void recoverStale(recoverArchives, reason, excludeRunId, settleCategory).catch(() => {});
+    }, stale_ms);
     t.unref?.();
   }
   if (staleRunIds.length > 0) {
@@ -903,13 +1022,9 @@ async function runEngineBody(): Promise<void> {
   const cfg = await allSettings();
   const scanRoot = cfg["scan_root"] ?? "";
   engineState.currentScanRoot = scanRoot;
-  // Validate tmp_dir up front so misconfiguration fails fast instead of
-  // producing a half-extracted archive outside the expected tree.
-  const trashRaw = cfg["trash_dir"] ?? TRASH;
-  const trashDirValidated = parseTrashDir(trashRaw);
-  const tmpSettings = trashDirValidated
-    ? await loadTmpDirSettings(trashDirValidated, cfg)
-    : null;
+  const appRaw = cfg[app_dir_setting_key] ?? "";
+  const appSpec = parseAppDir(appRaw);
+  const tmpSettings = await loadTmpDirSettings(appSpec ?? undefined, cfg);
   const tmpSpec = tmpSettings?.spec ?? null;
 
   let runRowId = 0;
@@ -997,14 +1112,11 @@ async function runEngineBody(): Promise<void> {
     }
   };
 
-  // Create the run row and logger up front so even a pre-flight failure
-  // (missing scan_root, bad trash_dir/tmp_dir) persists with a code and
-  // shows up on the Logs page after a reload.
   const startedAt = now();
   try {
     runRowId = await store.insertReturningId(
-      "INSERT INTO runs(started_at, total, trash_dir) VALUES(?, 0, ?)",
-      [startedAt, trashDirValidated?.value ?? ""],
+      "INSERT INTO runs(started_at, total, rclone_extractor_app_dir) VALUES(?, 0, ?)",
+      [startedAt, appSpec?.value ?? ""],
     );
   } catch (e) {
     // The database is unreachable; nothing can be persisted. Surface
@@ -1029,8 +1141,11 @@ async function runEngineBody(): Promise<void> {
     await abortWithError("no_scan_root", "scan_root not set");
     return;
   }
-  if (!trashDirValidated) {
-    await abortWithError("invalid_trash_dir", `trash_dir is invalid: ${trashRaw}`);
+  if (!appSpec) {
+    await abortWithError(
+      "app_dir_not_configured",
+      `rclone_extractor_app_dir is missing or invalid: ${appRaw}`,
+    );
     return;
   }
   if (!tmpSpec) {
@@ -1065,6 +1180,8 @@ async function runEngineBody(): Promise<void> {
           : `marked ${recovered} killed archive(s) as failed`,
       );
     }
+    await resetReviewApplying();
+    await applyPendingReviewDecisions();
 
     engineState.stage = "listing";
     logger.info(`scan_root=${scanRoot}`);
@@ -1122,9 +1239,9 @@ async function runEngineBody(): Promise<void> {
     // terminal or too old to be worth resuming.
     setActivity("Purging stale resume data");
     try {
-      const cutoff = new Date(Date.now() - RESUME_TTL_MS).toISOString();
+      const cutoff = new Date(Date.now() - resume_ttl_ms).toISOString();
       const rows = await store.query<{ id: number | string }>(
-        "SELECT id FROM archives WHERE status IN ('extracting','queued','failed') AND updated_at >= ?",
+        "SELECT id FROM archives WHERE review_state IN ('awaiting_review','pending','applying') OR (status IN ('extracting','queued','failed') AND updated_at >= ?)",
         [cutoff],
       );
       const keep = new Set(rows.map((r) => Number(r.id)));
@@ -1148,7 +1265,7 @@ async function runEngineBody(): Promise<void> {
     const minArchiveSize = clampArchiveSize(cfg["min_archive_size"] ?? "0");
     const cooldownSeconds =
       parseCooldownSeconds(cfg["retry_cooldown_seconds"] ?? "60") ?? 60;
-    const policy: RetryPolicy = { baseMs: cooldownSeconds * 1000, maxRetries: MAX_RETRIES };
+    const policy: RetryPolicy = { baseMs: cooldownSeconds * 1000, maxRetries: max_retries };
     logger.info(`retry cooldown=${cooldownSeconds}s (up to ${policy.maxRetries} retries)`);
     // RcloneX-specific extraction flags (default off). A stored archive
     // password is only passed when its checkbox enabled it.
@@ -1177,7 +1294,7 @@ async function runEngineBody(): Promise<void> {
       );
     }
     const autoSkipKnown = (cfg["auto_skip_known"] ?? "1") === "1";
-    const trashDir = trashDirRel(trashDirValidated, scanRoot);
+    const appRel = appDirRel(appSpec, scanRoot);
     const reuseEnabled = (cfg["reuse_scan"] ?? "0") === "1";
     const cacheKey = cfg["scan_cache_key"] ?? "";
     const cacheState = cfg["scan_cache_state"] ?? "incomplete";
@@ -1233,9 +1350,7 @@ async function runEngineBody(): Promise<void> {
         skippedUnsafe++;
         return;
       }
-      // Archives already sitting in the trash dir are not queued again;
-      // otherwise a done path there would be re-queued on every run.
-      if (isTrashPath(rel, trashDirValidated, scanRoot)) return;
+      if (isAppDirPath(rel, appSpec, scanRoot)) return;
       // Archives outside the configured size window are ignored entirely:
       // never queued, not stored, and re-evaluated on the next run.
       if (maxArchiveSize > 0 && size > maxArchiveSize) {
@@ -1263,10 +1378,6 @@ async function runEngineBody(): Promise<void> {
         return;
       }
 
-      // A done path that is visible again is a new upload (the previous file
-      // was moved to trash). Re-queue it. When the user opted out of
-      // auto-skipping archives previously classified as torrent/website dumps,
-      // those are re-queued too (for re-inspection).
       const knownSkip =
         prev.status === "skipped" &&
         (prev.error_kind === "torrent" || prev.error_kind === "website");
@@ -1291,7 +1402,7 @@ async function runEngineBody(): Promise<void> {
         // The snapshot was validated when captured; re-check it here because
         // safety and size settings may have changed since that scan.
         if (!isSafeRel(row.path)) continue;
-        if (isTrashPath(row.path, trashDirValidated, scanRoot)) continue;
+        if (isAppDirPath(row.path, appSpec, scanRoot)) continue;
         if (maxArchiveSize > 0 && row.size > maxArchiveSize) continue;
         if (minArchiveSize > 0 && row.size < minArchiveSize) continue;
         // Companion volumes are attached to their first volume below.
@@ -1410,19 +1521,14 @@ async function runEngineBody(): Promise<void> {
     setActivity("Building queue");
     const sortBy = (cfg["sort_by"] ?? "path") === "size" ? "size" : "path";
     const sortDir = (cfg["sort_dir"] ?? "asc") === "desc" ? "DESC" : "ASC";
-    // Exclude pre-existing queued rows that live in the trash dir (e.g.
-    // enqueued by an older version), so they are never processed.
-    // Archives outside the configured size window that were queued before the
-    // limits were set stay queued but are not selected; relaxing the limit
-    // makes them eligible again.
     const sizeGuards =
       (maxArchiveSize > 0 ? " AND size <= ?" : "") +
       (minArchiveSize > 0 ? " AND size >= ?" : "");
-    const queueWhere = trashDir
+    const queueWhere = appRel
       ? `WHERE status='queued' AND path <> ? AND path NOT LIKE ? ESCAPE '\\'${sizeGuards}`
       : `WHERE status='queued'${sizeGuards}`;
-    const queueParams: unknown[] = trashDir
-      ? [trashDir, `${escapeLike(trashDir)}/%`]
+    const queueParams: unknown[] = appRel
+      ? [appRel, `${escapeLike(appRel)}/%`]
       : [];
     if (maxArchiveSize > 0) queueParams.push(maxArchiveSize);
     if (minArchiveSize > 0) queueParams.push(minArchiveSize);
@@ -1623,7 +1729,6 @@ async function runEngineBody(): Promise<void> {
       }
       // RcloneX is the only extractor, so the format only decides how the
       // binary reads it. Rclone stays responsible for listing, inspection,
-      // promotion, cleanup and trash.
       const useRclonex = isRclonexFormat(baseName);
       const extractor = rclonexRc ?? rc;
       const tmp = tmpResumeStemDir(tmpRoot, row.id, stem(baseName));
@@ -1637,10 +1742,9 @@ async function runEngineBody(): Promise<void> {
         if (rclonexRc) rclonexRc.stage = label;
       };
       let result: "done" | "failed" | "skipped" = "failed";
-      let settledInTrash = false;
-      // The resume tree is kept across retries and cooldowns: a re-run after
-      // a cooldown reuses what was already extracted. It is removed only on a
-      // terminal outcome that cannot benefit from it, never between attempts.
+      let settledInCategory = false;
+      let filesTotal = 0;
+      let hasCount = false;
       let tmpPurged = false;
       const purgeTmp = async (reason: string): Promise<void> => {
         if (tmpPurged) return;
@@ -1659,89 +1763,166 @@ async function runEngineBody(): Promise<void> {
           setStage("");
         }
       };
+      const moveToCategory = (category: Category, label: string) => {
+        setStage("Moving to category");
+        return withRetries(
+          job,
+          policy,
+          () =>
+            moveRelsToCategory(
+              rc,
+              appSpec,
+              category,
+              [rel, ...job.parts],
+              ref,
+              statsTracker(runRowId, job),
+            ),
+          {
+            label: `${label} ${[rel, ...job.parts].join(", ")} to ${category}`,
+            log: (line) => logger.info(line),
+            retryable: (outcome) => !outcome.sourceMissing,
+          },
+        ).finally(() => setStage(""));
+      };
+      const finalizeSkip = async (reason: SkipCategoryReason, detail: string) => {
+        await purgeTmp(reason);
+        throwIfSkipArchive(job);
+        const moved = await moveToCategory(categoryForSkip(reason), `move`);
+        job.skipArchive = false;
+        await markRunTouch(Number(row.id), runRowId);
+        if (moved.sourceMissing) {
+          await store.run(
+            "UPDATE archives SET status='failed', error_kind='source_missing', updated_at=? WHERE id=?",
+            [now(), row.id],
+          );
+          warn(`source missing while moving skipped archive: ${rel}`);
+          result = "failed";
+        } else if (moved.code !== 0) {
+          await store.run(
+            "UPDATE archives SET status='failed', error_kind='other', updated_at=? WHERE id=?",
+            [now(), row.id],
+          );
+          fail(`category move failed: ${rel}`, `$ ${moved.command}\n${moved.tail.join("\n")}`.trim());
+          result = "failed";
+        } else {
+          await store.run(
+            "UPDATE archives SET status='skipped', error_kind=?, updated_at=? WHERE id=?",
+            [reason, now(), row.id],
+          );
+          warn(`skipped (${reason}): ${rel} [${detail}]`);
+          result = "skipped";
+        }
+      };
+      const finalizeFailed = async (
+        category: Category,
+        errorKind: string,
+        detail: string,
+      ) => {
+        await purgeTmp(errorKind);
+        const moved = await moveToCategory(category, `move`);
+        await markRunTouch(Number(row.id), runRowId);
+        const kind = moved.sourceMissing ? "source_missing" : errorKind;
+        await store.run(
+          "UPDATE archives SET status='failed', error_kind=?, updated_at=? WHERE id=?",
+          [kind, now(), row.id],
+        );
+        fail(
+          `${errorKind}: ${rel}`,
+          detail || `$ ${moved.command}\n${moved.tail.join("\n")}`.trim(),
+        );
+        result = "failed";
+      };
+      const finalizeDone = async (category: Category) => {
+        await purgeTmp("done");
+        throwIfSkipArchive(job);
+        const moved = await moveToCategory(category, `move`);
+        await markRunTouch(Number(row.id), runRowId);
+        job.skipArchive = false;
+        if (moved.sourceMissing) {
+          await store.run(
+            "UPDATE archives SET status='failed', error_kind='source_missing', updated_at=? WHERE id=?",
+            [now(), row.id],
+          );
+          warn(`source missing while finalizing archive: ${rel}`);
+          result = "failed";
+        } else if (moved.code !== 0) {
+          await store.run(
+            "UPDATE archives SET status='failed', error_kind='other', updated_at=? WHERE id=?",
+            [now(), row.id],
+          );
+          fail(`category move failed: ${rel}`, `$ ${moved.command}\n${moved.tail.join("\n")}`.trim());
+          result = "failed";
+        } else {
+          await store.run(
+            "UPDATE archives SET status='done', error_kind=NULL, updated_at=? WHERE id=?",
+            [now(), row.id],
+          );
+          logger.info(`done: ${rel}`);
+          result = "done";
+        }
+      };
 
       try {
-        // Inspect the archive before any extraction happens. Archives that
-        // match the skip rules (empty, torrent, website, tiny) or cannot be
-        // read are skipped and never extracted. For RcloneX-handled formats
-        // the archive itself cannot be cheaply listed, so inspection is
-        // skipped up front and the extracted tree is checked instead
-        // (website dumps / torrent collections are purged from the temp
-        // dir, archive stays in place). ISO is not listable by
-        // mholt/archives, so it also takes this fast path. The same
-        // extract-first path applies to the "rest of the group" rule below:
-        // archives in the same directory with a similar name of the same
-        // archive family as an archive already inspected this run are
-        // extracted first and inspected on the extracted tree, but only
-        // when the group's first archive passed inspection. Unrelated
-        // names, different families, and groups whose first archive failed
-        // inspection are pre-inspected as usual. A per-archive
-        // "Skip inspection" request still passes the inspection through here
-        // for rclone-handled formats.
         const stats = createArchiveStats();
+        const listStats = createArchiveStats();
         let inspectionDetail: string | null = null;
         let skipReason: SkipReason | "unreadable" | "password" | null = null;
         if (job.skipInspection) {
-          job.skipInspection = false; // consumed by this archive only
-          extractFirst = false; // skip means no inspection at all, either side
+          job.skipInspection = false;
+          extractFirst = false;
           logger.info(`inspection skipped by user: ${rel}`);
           noteGroupInspection(group, baseName, true);
         } else if (useRclonex || /\.iso$/i.test(baseName)) {
           logger.info(`skipping archive inspection for ${rel} (rclonex)`);
+          if (!/\.iso$/i.test(baseName)) {
+            setStage("Inspecting archive");
+            const listOut = await rc.archiveList(rel, ref, (entry) => {
+              addArchiveEntry(listStats, entry.path, entry.size);
+              void touchRun(runRowId);
+            });
+            throwIfSkipArchive(job);
+            setStage("");
+            if (listOut.code === 0 && !listOut.streamError && listStats.total > 0) {
+              filesTotal = listStats.total;
+              hasCount = true;
+            }
+          }
         } else if (extractFirst) {
-          // Anchor archive already inspected this run and this name is part
-          // of the same series. Extract first, inspect the tree after.
           logger.info(
             `inspection deferred to post-extract for ${rel} (similar to ${group!.ref}; first of this series already inspected this run)`,
           );
         } else {
-          // Inspection always goes through the rclone binary: upstream's
-          // `archive list` reads RAR/7Z fine, rclonex does not extend it and
-          // would only add a full-stream re-read.
           setStage("Inspecting archive");
           const listOut = await rc.archiveList(rel, ref, (entry) => {
             addArchiveEntry(stats, entry.path, entry.size);
             void touchRun(runRowId);
           });
-          // Skip-archive takes precedence over the inspection outcome:
-          // re-queue the archive instead of classifying/extracting it.
           throwIfSkipArchive(job);
           setStage("");
           if (job.skipInspection) {
-            // The user asked to skip while the listing was in flight; treat
-            // the inspection as passed for this archive only.
             job.skipInspection = false;
             logger.info(`inspection skipped by user: ${rel}`);
           } else {
-            const listFailed =
-              Boolean(listOut.streamError) || listOut.code !== 0;
+            const listFailed = Boolean(listOut.streamError) || listOut.code !== 0;
             if (listFailed) {
-              skipReason = PASSWORD_ERROR.test(listOut.stderr)
+              skipReason = password_error.test(listOut.stderr)
                 ? "password"
                 : "unreadable";
               inspectionDetail = `listing failed (exit ${listOut.code})`;
             } else {
               skipReason = classifyArchive(stats);
               inspectionDetail = describeArchiveStats(stats);
+              if (stats.total > 0) {
+                filesTotal = stats.total;
+                hasCount = true;
+              }
             }
           }
-          // A user skip mid-inspection is treated as passed (skipReason
-          // stays null). Same semantics for the group anchor as for the
-          // archive itself.
           noteGroupInspection(group, baseName, skipReason === null);
         }
 
         if (skipReason) {
-          const detail = inspectionDetail ?? describeArchiveStats(stats);
-          await store.run(
-            "UPDATE archives SET status='skipped', error_kind=?, updated_at=? WHERE id=?",
-            [skipReason, now(), row.id],
-          );
-          await markRunTouch(Number(row.id), runRowId);
-          // The classification is a run-level diagnostic: per-archive logs
-          // hold only what the binary actually printed.
-          warn(`skipped (${skipReason}): ${rel} [${detail}]`);
-          result = "skipped";
+          await finalizeSkip(skipReason, inspectionDetail ?? describeArchiveStats(stats));
         } else {
         setStage("Extracting");
         const ex = await withRetries(
@@ -1761,7 +1942,7 @@ async function runEngineBody(): Promise<void> {
             log: (line) => logger.info(line),
             // A password failure is a terminal skip, not a transient error.
             retryable: (outcome) =>
-              !PASSWORD_ERROR.test(`${outcome.tail.join("\n")}\n${outcome.stderr}`),
+              !password_error.test(`${outcome.tail.join("\n")}\n${outcome.stderr}`),
           },
         );
         setStage("");
@@ -1769,30 +1950,18 @@ async function runEngineBody(): Promise<void> {
 
         if (ex.code !== 0) {
           const all = `${ex.tail.join("\n")}\n${ex.stderr}`;
-          if (PASSWORD_ERROR.test(all)) {
-            await purgeTmp("password");
-            await store.run(
-              "UPDATE archives SET status='skipped', error_kind='password', updated_at=? WHERE id=?",
-              [now(), row.id],
-            );
-            await markRunTouch(Number(row.id), runRowId);
-            warn(`skipped (password): ${rel} [$ ${ex.command}]`);
-            result = "skipped";
+          throwIfSkipArchive(job);
+          if (password_error.test(all)) {
+            await finalizeSkip("password", `$ ${ex.command}`);
           } else {
-            throwIfSkipArchive(job);
-            await purgeTmp("extract failed");
-            await store.run(
-              "UPDATE archives SET status='failed', error_kind='extract', updated_at=? WHERE id=?",
-              [now(), row.id],
-            );
-            await markRunTouch(Number(row.id), runRowId);
-            fail(
-              `extract failed: ${rel}${
+            await finalizeFailed(
+              "failed_archives/other",
+              "extract",
+              `$ ${ex.command}\n${ex.tail.join("\n")}${
                 ex.extractResult?.kind === "stopped"
-                  ? ` [stopped after ${ex.extractResult.files} files]`
+                  ? `\nstopped after ${ex.extractResult.files} files`
                   : ""
-              }`,
-              `$ ${ex.command}\n${ex.tail.join("\n")}`.trim(),
+              }`.trim(),
             );
           }
         } else {
@@ -1802,14 +1971,6 @@ async function runEngineBody(): Promise<void> {
           ) {
             logger.info(`extracted ${ex.extractResult.files} files: ${rel}`);
           }
-          // Post-extraction inspection for rclonex-handled formats and for
-          // "rest of the group" archives deferred by the per-directory rule:
-          // the archive itself cannot be cheaply listed (rclonex), or was
-          // deliberately extracted first, so the extracted tree is checked
-          // instead. Website dumps and torrent collections are skipped
-          // after extraction. The extracted data is removed and the
-          // archive stays in place (never promoted, never trashed).
-          // Anything else continues as a normal extraction.
           let postSkip: "website" | "torrent" | null = null;
           const exStats = createArchiveStats();
           if (useRclonex || extractFirst) {
@@ -1823,8 +1984,6 @@ async function runEngineBody(): Promise<void> {
             );
             setStage("");
             throwIfSkipArchive(job);
-            // A listing that failed partway through streamed partial data;
-            // classification of a partial tree would purge it wrongly.
             const listFailed = Boolean(listOut.streamError) || listOut.code !== 0;
             if (listFailed) {
               warn(
@@ -1838,112 +1997,96 @@ async function runEngineBody(): Promise<void> {
             }
           }
           if (postSkip) {
-            await purgeTmp(postSkip);
-            await store.run(
-              "UPDATE archives SET status='skipped', error_kind=?, updated_at=? WHERE id=?",
-              [postSkip, now(), row.id],
-            );
-            await markRunTouch(Number(row.id), runRowId);
-            warn(`skipped (${postSkip}): ${rel} [extracted tree]`);
-            result = "skipped";
-          } else {
-          setStage("Moving to destination");
-          const promoted = await withRetries(
-            job,
-            policy,
-            () => rc.promote(rel, tmp, ref, tmpTop, statsTracker(runRowId, job)),
-            { label: `promote ${rel}`, log: (line) => logger.info(line) },
-          );
-          setStage("");
-          throwIfSkipArchive(job);
-          if (promoted.code !== 0) {
-            throwIfSkipArchive(job);
-            await purgeTmp("promote failed");
-            await store.run(
-              "UPDATE archives SET status='failed', error_kind='promote', updated_at=? WHERE id=?",
-              [now(), row.id],
-            );
-            await markRunTouch(Number(row.id), runRowId);
-            fail(
-              `promote failed: ${rel}`,
-              `$ ${promoted.command}\n${promoted.tail.join("\n")}`.trim(),
-            );
-          } else {
-            await purgeTmp("done");
-            // A skip asked while the cleanup ran must not move the archive to
-            // trash. Without this guard the archive was extracted, promoted
-            // and trashed, then re-queued anyway.
-            throwIfSkipArchive(job);
-
-            setStage("Moving to trash");
-            const trashed = await withRetries(
-              job,
-              policy,
-              () =>
-                rc.trash(
-                  [rel, ...job.parts],
-                  trashDirValidated,
-                  ref,
-                  statsTracker(runRowId, job),
-                ),
-              {
-                label: `trash ${[rel, ...job.parts].join(", ")}`,
-                log: (line) => logger.info(line),
-              },
-            );
+            const category = categoryForSkip(postSkip);
+            const parent = dirOfRel(rel);
+            const treeRel = parent ? `${parent}/${stem(baseName)}` : stem(baseName);
+            setStage("Moving to category");
+            await rc.moveToPath(tmp, categoryPath(appSpec, category, treeRel), ref);
             setStage("");
-            if (trashed.code !== 0) {
-              // The move did not complete, so the existing skip unwind still
-              // applies.
-              throwIfSkipArchive(job);
-              await purgeTmp("trash failed");
+            await finalizeSkip(postSkip, "extracted tree");
+          } else {
+            const extracted =
+              ex.extractResult?.kind === "stopped" ? undefined : ex.extractResult?.files;
+            if (hasCount && typeof extracted === "number" && filesTotal > 0) {
+              const failed = Math.max(0, filesTotal - extracted);
               await store.run(
-                "UPDATE archives SET status='failed', error_kind='trash', updated_at=? WHERE id=?",
-                [now(), row.id],
+                "UPDATE archives SET files_total=?, files_extracted=?, files_failed=?, updated_at=? WHERE id=?",
+                [filesTotal, extracted, failed, now(), row.id],
               );
-              await markRunTouch(Number(row.id), runRowId);
-              fail(
-                `trash failed: ${rel}`,
-                `$ ${trashed.command}\n${trashed.tail.join("\n")}`.trim(),
-              );
+              if (extracted / filesTotal >= 0.95 && failed / filesTotal <= 0.05) {
+                const dataPath = reviewPath(appSpec, runRowId, row.id, stem(baseName));
+                setStage("Moving to category");
+                await rc.moveToPath(tmp, dataPath, ref);
+                setStage("");
+                await purgeTmp("awaiting review");
+                throwIfSkipArchive(job);
+                const placed = await setAwaitingReview(
+                  row.id,
+                  { total: filesTotal, extracted, failed },
+                  dataPath,
+                  runRowId,
+                );
+                if (placed) {
+                  await store.run(
+                    "UPDATE archives SET status='awaiting_review', error_kind=NULL, updated_at=? WHERE id=?",
+                    [now(), row.id],
+                  );
+                  await markRunTouch(Number(row.id), runRowId);
+                  logger.info(`awaiting review: ${rel}`);
+                  result = "done";
+                } else {
+                  await finalizeDone("complete_extraction");
+                }
+              } else {
+                await finalizeFailed(
+                  "failed_archives/corrupted_archives",
+                  "corrupted",
+                  `${extracted}/${filesTotal} files extracted`,
+                );
+              }
             } else {
-              // The file is in trash; a skip cannot put it back. Consume the
-              // flag so the archive finalizes as done instead of re-queued.
-              job.skipArchive = false;
-              await store.run(
-                "UPDATE archives SET status='done', error_kind=NULL, updated_at=? WHERE id=?",
-                [now(), row.id],
+              setStage("Moving to destination");
+              const promoted = await withRetries(
+                job,
+                policy,
+                () => rc.promote(rel, tmp, ref, tmpTop, statsTracker(runRowId, job)),
+                { label: `promote ${rel}`, log: (line) => logger.info(line) },
               );
-              await markRunTouch(Number(row.id), runRowId);
-              logger.info(`done: ${rel}`);
-              result = "done";
+              setStage("");
+              throwIfSkipArchive(job);
+              if (promoted.code !== 0) {
+                await finalizeFailed(
+                  "failed_archives/other",
+                  "promote",
+                  `$ ${promoted.command}`,
+                );
+              } else {
+                await finalizeDone("complete_extraction");
+              }
             }
-          }
           }
         }
         }
       } catch (e) {
         if (e instanceof ArchiveSkipRequested) {
-          // User skip or hard stop normally re-queues. A trash copy means the
-          // archive already finished, so finalize it instead of resurrecting.
           await purgeTmp(engineState.forceStop ? "hard stop" : "skip request");
-          job.skipArchive = false; // consumed by this archive
-          settledInTrash = await settleArchiveIfInTrash(
+          job.skipArchive = false;
+          settledInCategory = await settleArchiveIfInCategory(
             row.id,
             [rel, ...job.parts],
             rc,
-            trashDirValidated,
-            scanRoot,
-            "archive already in trash; finalized as done",
+            appSpec,
+            "complete_extraction",
+            "archive already moved to its category; finalized as done",
           );
-          if (!settledInTrash) {
+          if (!settledInCategory) {
             await store.run(
               "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=? AND status NOT IN ('done','skipped')",
               [now(), row.id],
             );
           }
           await markRunTouch(Number(row.id), runRowId);
-          if (settledInTrash) {
+          if (settledInCategory) {
             result = "done";
           } else {
             if (engineState.forceStop) {
@@ -1954,39 +2097,24 @@ async function runEngineBody(): Promise<void> {
             result = "skipped";
           }
         } else {
-        await purgeTmp("archive error");
-        await store.run(
-          "UPDATE archives SET status='failed', error_kind='spawn', updated_at=? WHERE id=?",
-          [now(), row.id],
-        );
-        await markRunTouch(Number(row.id), runRowId);
-        // No binary output exists when the webapp itself throws (spawn
-        // failure, DB error, ...); store the diagnostic so the error row's
-        // Copy/Download is not empty.
-        await insertLogLines(ref, [`archive error: ${String(e)}`]).catch(() => {});
-        fail(`archive error: ${rel}`, String(e));
+          await finalizeFailed("failed_archives/other", "spawn", String(e));
+          await insertLogLines(ref, [`archive error: ${String(e)}`]).catch(() => {});
         }
       } finally {
         engineState.activeIds.delete(job.id);
         logger.info(
-          `archive #${row.id} ${settledInTrash ? "done" : engineState.forceStop ? "re-queued" : result}: ${rel}`,
+          `archive #${row.id} ${settledInCategory ? "done" : engineState.forceStop ? "re-queued" : result}: ${rel}`,
         );
         if (engineState.forceStop) {
-          // Hard stop while the archive was mid-flight: put it back in the
-          // queue instead of counting it as done/failed/skipped, so it is
-          // picked up again on the next run. Never resurrect an archive
-          // whose terminal state (done/skipped) already committed, including
-          // one whose trash copy was just confirmed. The clear error_kind
-          // drops any half-written failure from the aborted attempt.
           await purgeTmp("hard stop");
-          if (!settledInTrash) {
+          if (!settledInCategory) {
             await store.run(
               "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=? AND status NOT IN ('done', 'skipped')",
               [now(), row.id],
             );
           }
             await markRunTouch(Number(row.id), runRowId);
-          job.status = settledInTrash ? "done" : "queued";
+          job.status = settledInCategory ? "done" : "queued";
           job.command = "";
           job.stats = null;
           job.phase = "";
@@ -2010,6 +2138,7 @@ async function runEngineBody(): Promise<void> {
         ) {
           break;
         }
+        await applyPendingReviewDecisions();
         const job = claimNext();
         if (!job) break;
         // Clear-queues maintenance may have removed this row while the run was

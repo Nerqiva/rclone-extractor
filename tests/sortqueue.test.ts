@@ -27,6 +27,7 @@ beforeAll(async () => {
   // Listing order is deliberately the opposite of the configured size order.
   const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   echo "./small.zip;1000"
   echo "./medium.zip;2000"
@@ -51,6 +52,7 @@ exit 0
   await db.initDb();
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("queue_max", "2");
   await setSetting("sort_by", "size");
   await setSetting("sort_dir", "desc");

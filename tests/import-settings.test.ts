@@ -62,13 +62,30 @@ test("unknown setting keys are ignored and known strings are restored", async ()
   ).toBeNull();
 });
 
-test("old trash_subdir backups restore into trash_dir", async () => {
-  const res = await postImport({ trash_subdir: "legacy-trash" });
+test("old trash_subdir backups restore into rclone_extractor_app_dir", async () => {
+  const res = await postImport({ trash_subdir: "legacy-subdir" });
   expect(res.status).toBe(200);
-  expect(await db.getSetting("trash_dir")).toBe("legacy-trash");
+  expect(await db.getSetting("rclone_extractor_app_dir")).toBe("legacy-subdir");
   expect(
     await db.store.get1("SELECT value FROM settings WHERE key='trash_subdir'"),
   ).toBeNull();
+});
+
+test("old trash_dir backups restore into rclone_extractor_app_dir", async () => {
+  const res = await postImport({ trash_dir: "legacy-trash" });
+  expect(res.status).toBe(200);
+  expect(await db.getSetting("rclone_extractor_app_dir")).toBe("legacy-trash");
+  expect(
+    await db.store.get1("SELECT value FROM settings WHERE key='trash_dir'"),
+  ).toBeNull();
+});
+
+test("rclone_extractor_app_dir backups restore unchanged", async () => {
+  const res = await postImport({ rclone_extractor_app_dir: "/srv/archives/app" });
+  expect(res.status).toBe(200);
+  expect(await db.getSetting("rclone_extractor_app_dir")).toBe(
+    "/srv/archives/app",
+  );
 });
 
 test("non-string setting values are rejected before any write", async () => {

@@ -29,14 +29,10 @@ beforeAll(async () => {
   const scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
 
-  // RCLONE_STUB_BLOCK selects which operation hangs (until the engine kills it):
-  //   lsf     - the recursive listing blocks forever
-  //   list    - the archive inspection blocks forever
-  //   extract - the extraction blocks forever
-  // Everything else exits 0 with a clean, empty output.
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$*" in
     *--recursive*)
@@ -69,6 +65,7 @@ exit 0
   await db.initDb();
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
@@ -181,18 +178,16 @@ test("skip archive re-queues the current archive and finishes the run", async ()
   expect([...engine.engineState.jobs.values()].every((j) => !j.skipArchive)).toBe(true);
 });
 
-test("a skip asked while the trash move finishes does not re-queue the archive", async () => {
+test("a skip asked while the category move finishes does not re-queue the archive", async () => {
   const gate = `${base}/trash-gate`;
   writeFileSync(gate, "");
   process.env.RCLONE_TRASH_GATE = gate;
   process.env.RCLONE_STUB_BLOCK = "trash";
   const done = engine.runEngine();
   const sawTrash = await waitFor(
-    () => engine.engineState.activity === "Moving to trash",
+    () => engine.engineState.activity === "Moving to category",
   );
   expect(sawTrash).toBe(true);
-  // The skip lands while the moveto is blocked. Releasing the gate lets the
-  // move finish with exit 0, leaving the archive in trash.
   const active = [...engine.engineState.jobs.values()].find((j) => j.status === "active");
   if (!active) throw new Error("no active archive to skip");
   active.skipArchive = true;
@@ -206,13 +201,13 @@ test("a skip asked while the trash move finishes does not re-queue the archive",
   expect(engine.engineState.skipped).toBe(0);
 });
 
-test("requestSkipArchive is refused once the move to trash has started", async () => {
+test("requestSkipArchive is refused once the category move has started", async () => {
   const gate = `${base}/trash-gate`;
   writeFileSync(gate, "");
   process.env.RCLONE_TRASH_GATE = gate;
   const done = engine.runEngine();
   const sawTrash = await waitFor(
-    () => engine.engineState.activity === "Moving to trash",
+    () => engine.engineState.activity === "Moving to category",
   );
   expect(sawTrash).toBe(true);
   expect(engine.requestSkipArchive()).toBe(false);

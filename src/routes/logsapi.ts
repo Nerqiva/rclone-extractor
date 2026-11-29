@@ -4,9 +4,9 @@ import {
   tailRendered,
   readAllExport,
   insertLogLines,
-  LOG_TAIL_LIMIT,
-  LOG_EXPORT_LIMIT,
-  LOG_FRAGMENT_LIMIT,
+  log_tail_limit,
+  log_export_limit,
+  log_fragment_limit,
 } from "../log";
 import { engineState } from "../engine";
 import { baseNameOf, positiveId } from "../domain";
@@ -17,11 +17,12 @@ import { Rclone } from "../rclone";
 import { cachedFragment } from "../fragmentcache";
 import {
   isSafeRel,
-  parseTrashDir,
-  trashArchivePath,
-  TRASH,
-  type TrashDirSpec,
-} from "../archive";
+  app_dir_setting_key,
+  parseAppDir,
+  categoryPath,
+  categoryForSkip,
+  type Category,
+} from "../appdir";
 import {
   tryRegisterDownload,
   activeDownloadCount,
@@ -41,6 +42,41 @@ async function latestRunId(): Promise<number> {
 
 function kindOf(value: string | undefined): "main" | "errors" {
   return value === "errors" ? "errors" : "main";
+}
+
+const skip_error_kinds = new Set([
+  "torrent",
+  "website",
+  "tiny",
+  "empty",
+  "password",
+  "unreadable",
+]);
+
+type archive_download_row = {
+  status: string;
+  error_kind: string | null;
+  review_state: string;
+  review_decision: string | null;
+};
+
+function categoryForRow(row: archive_download_row): Category | null {
+  if (row.error_kind === "source_missing") return null;
+  if (row.review_state === "applied" && row.review_decision === "accept") {
+    return "partial_extraction";
+  }
+  if (row.status === "deleted") return "protected_archives";
+  const kind = String(row.error_kind ?? "");
+  if (row.status === "skipped" || skip_error_kinds.has(kind)) {
+    return categoryForSkip(kind as Parameters<typeof categoryForSkip>[0]);
+  }
+  if (row.status === "failed") {
+    return kind === "corrupted" || kind === "review_rejected"
+      ? "failed_archives/corrupted_archives"
+      : "failed_archives/other";
+  }
+  if (row.status === "done") return "complete_extraction";
+  return null;
 }
 
 function noStore(c: { header: (name: string, value: string) => void }): void {
@@ -71,7 +107,7 @@ logsapi.get("/logs/fragment", async (c) => {
 
   const { entries, lastId } = await tailRendered(
     { scope: "run", refId: runId, kind: "main" },
-    LOG_TAIL_LIMIT,
+    log_tail_limit,
     cursor,
   );
   const live = engineState.running && engineState.runId === runId;
@@ -127,7 +163,7 @@ logsapi.get("/download/run/:id", async (c) => {
   });
 });
 
-function limitParam(raw: string | undefined, fallback: number, max = LOG_EXPORT_LIMIT): number {
+function limitParam(raw: string | undefined, fallback: number, max = log_export_limit): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return fallback;
   return Math.min(Math.floor(n), max);
@@ -183,7 +219,7 @@ logsapi.get("/logs/archive/:id/fragment", async (c) => {
   noStore(c);
   const id = positiveId(c.req.param("id"));
   if (id === null) return c.text("not found", 404);
-  const limit = limitParam(c.req.query("limit"), LOG_TAIL_LIMIT, LOG_FRAGMENT_LIMIT);
+  const limit = limitParam(c.req.query("limit"), log_tail_limit, log_fragment_limit);
   const { entries } = await tailRendered(
     { scope: "archive", refId: id, kind: "extract" },
     limit,
@@ -278,7 +314,6 @@ logsapi.get("/download/archive-file/active", (c) => {
 /**
  * Download the archive file itself (not its log). Streams `rclone cat`
  * straight to the client. The archive can be huge, so nothing is buffered.
- * Files already moved to trash (status='deleted') are served from there.
  *
  * Resumable: `Range` requests are answered with 206 + Content-Range (byte
  * window sliced out of the remote with `rclone cat --offset/--count`), and
@@ -297,28 +332,42 @@ logsapi.get("/download/archive-file/:id", async (c) => {
   noStore(c);
   const id = positiveId(c.req.param("id"));
   if (id === null) return c.text("not found", 404);
-  const row = await store.get1<{ path: string; status: string; size: number | string }>(
-    "SELECT path, status, size FROM archives WHERE id = ?",
+  const row = await store.get1<{
+    path: string;
+    status: string;
+    size: number | string;
+    error_kind: string | null;
+    review_state: string;
+    review_decision: string | null;
+  }>(
+    "SELECT path, status, size, error_kind, review_state, review_decision FROM archives WHERE id = ?",
     [id],
   );
   if (!row) return c.text("not found", 404);
   const rel = String(row.path);
   if (!isSafeRel(rel)) return c.text("not found", 404);
-  let trashDir: TrashDirSpec | null = null;
-  if (row.status === "deleted") {
-    trashDir = parseTrashDir((await getSetting("trash_dir", TRASH)) ?? TRASH);
-    if (!trashDir) return c.text("trash_dir is invalid", 500);
-  }
   const ref = { scope: "archive" as const, refId: id, kind: "extract" as const };
   const rc = await Rclone.fromSettings();
-  const srcPath = trashDir
-    ? trashArchivePath(trashDir, rel, rc.root)
-    : `${rc.root}/${rel}`;
+  const candidates: string[] = [];
+  const category = categoryForRow(row);
+  if (category) {
+    const spec = parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "");
+    if (spec) candidates.push(categoryPath(spec, category, rel));
+  }
+  candidates.push(`${rc.root}/${rel}`);
+  let srcPath = candidates[0]!;
   let stat: { size: number; modTime?: string } | null = null;
-  try {
-    stat = await rc.statFileFull(srcPath);
-  } catch {
-    stat = null;
+  for (const candidate of candidates) {
+    try {
+      const found = await rc.statFileFull(candidate);
+      if (found) {
+        srcPath = candidate;
+        stat = found;
+        break;
+      }
+    } catch {
+      stat = null;
+    }
   }
   const dbSize = Number(row.size);
   const total: number | null = stat

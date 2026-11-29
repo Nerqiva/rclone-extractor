@@ -1,7 +1,6 @@
 import { DATABASE_URL } from "../config";
-import { EXTRA_FLAG_FIELDS } from "../extraflags";
+import { extra_flag_fields } from "../extraflags";
 import { encrypt, decrypt, isEncrypted, encryptionEnabled } from "../crypto";
-import { TRASH } from "../archive";
 import { SqliteStore } from "./sqlite";
 import { PostgresStore } from "./postgres";
 
@@ -16,7 +15,7 @@ export interface Store {
   close(): Promise<void>;
 }
 
-export const SECRET_KEYS = new Set(["rclone_conf", "database_url", "rclonex_archive_password"]);
+export const secret_keys = new Set(["rclone_conf", "database_url", "rclonex_archive_password"]);
 
 export const store: Store = DATABASE_URL
   ? new PostgresStore(DATABASE_URL)
@@ -24,7 +23,7 @@ export const store: Store = DATABASE_URL
 
 const defaults: Record<string, string> = {
   scan_root: "",
-  ...Object.fromEntries(EXTRA_FLAG_FIELDS.map((f) => [f.key, ""])),
+  ...Object.fromEntries(extra_flag_fields.map((f) => [f.key, ""])),
   queue_max: "500",
   concurrency: "1",
   retry_cooldown_seconds: "60",
@@ -32,7 +31,6 @@ const defaults: Record<string, string> = {
   min_archive_size: "0",
   sort_by: "path",
   sort_dir: "asc",
-  trash_dir: TRASH,
   cancel: "0",
   resume: "1",
   database_url: DATABASE_URL,
@@ -48,29 +46,29 @@ const defaults: Record<string, string> = {
   scan_listing_ready: "0",
 };
 
-/** Settings a backup import may write; any other key in a backup is ignored. */
-export const IMPORTABLE_SETTING_KEYS = new Set<string>([
+export const importable_setting_keys = new Set<string>([
   ...Object.keys(defaults),
-  ...EXTRA_FLAG_FIELDS.map((f) => f.key),
-  "tmp_dir", // written by the config form but not part of defaults
-  "remote_flags", // legacy key, mapped into extra-flag fields on import
+  ...extra_flag_fields.map((f) => f.key),
+  "tmp_dir",
+  "remote_flags",
+  "rclone_extractor_app_dir",
 ]);
 
-const INIT_ATTEMPTS = 5;
+const init_attempts = 5;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function initDb(): Promise<void> {
   let lastErr: unknown;
-  for (let attempt = 1; attempt <= INIT_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= init_attempts; attempt++) {
     try {
       await initDbOnce();
       return;
     } catch (e) {
       lastErr = e;
-      if (attempt === INIT_ATTEMPTS) break;
+      if (attempt === init_attempts) break;
       const delayMs = Math.min(1000 * 2 ** (attempt - 1), 8000);
       console.warn(
-        `db init attempt ${attempt}/${INIT_ATTEMPTS} failed: ${String(e)}. Retrying in ${delayMs}ms`,
+        `db init attempt ${attempt}/${init_attempts} failed: ${String(e)}. Retrying in ${delayMs}ms`,
       );
       await sleep(delayMs);
     }
@@ -86,7 +84,7 @@ async function initDbOnce(): Promise<void> {
   await migrateRunsErrorKind();
   await migrateRunsLastState();
   await migrateRunsLastTouch();
-  await migrateRunsTrashDir();
+  await migrateRunsAppDir();
   await migrateBackfillRunOutcome();
   await migrateDropLogs();
   await migrateDropLogLinesSeq();
@@ -94,6 +92,7 @@ async function initDbOnce(): Promise<void> {
   await migrateRclonexArchiveBufferSize();
   await migrateArchivesLastRun();
   await migrateArchivesParts();
+  await migrateArchivesReviewColumns();
   await migrateArchivesStatusIndex();
   await migrateScanListing();
   await migrateRemoteFlags();
@@ -114,12 +113,10 @@ async function initDbOnce(): Promise<void> {
 
   await removeLegacyPassword();
   await migratePlaintextSecrets();
-  // A SECRET_KEY set/changed after secrets were stored makes them
-  // unreadable; without this an operator sees an empty app and no cause.
   if (encryptionEnabled()) {
     const unreadable: string[] = [];
     for (const row of existing) {
-      if (SECRET_KEYS.has(row.key) && isEncrypted(row.value) && !decrypt(row.value)) {
+      if (secret_keys.has(row.key) && isEncrypted(row.value) && !decrypt(row.value)) {
         unreadable.push(row.key);
       }
     }
@@ -132,11 +129,6 @@ async function initDbOnce(): Promise<void> {
   }
 }
 
-/**
- * Add the `runs.interrupted` flag (1 = the run was closed by crash recovery,
- * not finished normally). Idempotent; the fresh-install schema in schema.ts
- * already includes the column, so only pre-existing databases hit the ALTER.
- */
 async function migrateRunsInterrupted(): Promise<void> {
   try {
     await store.run(
@@ -151,11 +143,6 @@ async function migrateRunsInterrupted(): Promise<void> {
   }
 }
 
-/**
- * Add the `runs.interrupted_reason` column: why the run was closed by
- * crash recovery (NULL for runs that finished normally or predate this
- * migration). Idempotent; the fresh-install schema already includes it.
- */
 async function migrateRunsInterruptedReason(): Promise<void> {
   try {
     await store.run(
@@ -170,11 +157,6 @@ async function migrateRunsInterruptedReason(): Promise<void> {
   }
 }
 
-/**
- * Add `runs.outcome`: one of '', finished, interrupted (user stop), killed
- * (host stopped the process: crash, SIGKILL/OOM, SIGTERM/SIGINT deploy), or
- * error (the app itself failed). Idempotent; fresh installs already have it.
- */
 async function migrateRunsOutcome(): Promise<void> {
   try {
     await store.run("ALTER TABLE runs ADD COLUMN outcome TEXT NOT NULL DEFAULT ''");
@@ -187,11 +169,6 @@ async function migrateRunsOutcome(): Promise<void> {
   }
 }
 
-/**
- * Add `runs.error_kind`: short app-error code recorded when outcome='error'
- * (no_scan_root, invalid_trash_dir, invalid_tmp_dir, listing_failed,
- * engine_error). Idempotent; fresh installs already have it.
- */
 async function migrateRunsErrorKind(): Promise<void> {
   try {
     await store.run("ALTER TABLE runs ADD COLUMN error_kind TEXT");
@@ -204,11 +181,6 @@ async function migrateRunsErrorKind(): Promise<void> {
   }
 }
 
-/**
- * Add `runs.last_archive` / `runs.last_command`: the archive and the rclone
- * command in flight when a run stopped, kept so the Progress page can show
- * them after an interruption (and after a reload). Idempotent.
- */
 async function migrateRunsLastState(): Promise<void> {
   for (const column of ["last_archive", "last_command"]) {
     try {
@@ -223,12 +195,6 @@ async function migrateRunsLastState(): Promise<void> {
   }
 }
 
-/**
- * Backfill outcome for runs closed before the outcome column existed. Every
- * historical interrupted=1 row was a host/process death (SIGTERM at shutdown
- * or crash/kill detected at boot), never a user stop, so they read as
- * killed. Rows with a finish time and no interrupted flag read as finished.
- */
 async function migrateBackfillRunOutcome(): Promise<void> {
   await store.run(
     "UPDATE runs SET outcome='killed' WHERE outcome='' AND interrupted=1",
@@ -238,22 +204,10 @@ async function migrateBackfillRunOutcome(): Promise<void> {
   );
 }
 
-/**
- * Drop the `logs` table, superseded by `log_lines` long ago (nothing in the
- * app ever read it; only the backup export round-tripped it).
- */
 async function migrateDropLogs(): Promise<void> {
   await store.run("DROP TABLE IF EXISTS logs");
 }
 
-/**
- * Drop `log_lines.seq`: nothing read it (only a write-side MAX(seq) fed the
- * old seq allocator, which the restore path no longer uses). Dropping the
- * column also drops its dependent index on Postgres; the explicit DROP INDEX
- * keeps SQLite honest.
- */
-/** Existence check that works on both backends (DROP COLUMN is not
- * supported before SQLite 3.35, so sniffing error text is not portable). */
 async function columnExists(table: string, column: string): Promise<boolean> {
   if (store.backend() === "sqlite") {
     const rows = await store.query<{ name: string }>(`PRAGMA table_info(${table})`);
@@ -274,7 +228,6 @@ async function migrateDropLogLinesSeq(): Promise<void> {
   }
 }
 
-/** Drop `sessions.created_at`, which the app never read. */
 async function migrateDropSessionsCreatedAt(): Promise<void> {
   if (await columnExists("sessions", "created_at")) {
     await store.run("ALTER TABLE sessions DROP COLUMN created_at");
@@ -294,54 +247,46 @@ async function removeLegacyPassword(): Promise<void> {
   );
 }
 
-/**
- * Add the `runs.last_touch_at` heartbeat: the engine bumps it while a run
- * is alive; recoverStale only reclaims runs whose heartbeat is stale, so a
- * second instance (rolling deploy / replicas) never closes a live peer's
- * run. NULL for legacy rows. Recovery falls back to started_at.
- */
 async function migrateRunsLastTouch(): Promise<void> {
   if (await columnExists("runs", "last_touch_at")) return;
   await store.run("ALTER TABLE runs ADD COLUMN last_touch_at TEXT");
   console.log("migrated: added runs.last_touch_at");
 }
 
-/**
- * Pin each run to the trash_dir it started with. Crash recovery must look
- * where that run actually moved archives, not at a setting changed mid-run.
- * NULL on legacy runs means recovery falls back to the current setting.
- */
-async function migrateRunsTrashDir(): Promise<void> {
-  const oldColumn = await columnExists("runs", "trash_subdir");
-  const newColumn = await columnExists("runs", "trash_dir");
-  if (oldColumn && !newColumn) {
-    await store.run("ALTER TABLE runs RENAME COLUMN trash_subdir TO trash_dir");
-    console.log("migrated: renamed runs.trash_subdir to runs.trash_dir");
-  } else if (!oldColumn && !newColumn) {
-    await store.run("ALTER TABLE runs ADD COLUMN trash_dir TEXT");
-    console.log("migrated: added runs.trash_dir");
+async function migrateRunsAppDir(): Promise<void> {
+  if (!(await columnExists("runs", "rclone_extractor_app_dir"))) {
+    if (await columnExists("runs", "trash_dir")) {
+      await store.run(
+        "ALTER TABLE runs RENAME COLUMN trash_dir TO rclone_extractor_app_dir",
+      );
+    } else if (await columnExists("runs", "trash_subdir")) {
+      await store.run(
+        "ALTER TABLE runs RENAME COLUMN trash_subdir TO rclone_extractor_app_dir",
+      );
+    } else {
+      await store.run("ALTER TABLE runs ADD COLUMN rclone_extractor_app_dir TEXT");
+    }
   }
-  const oldSetting = await store.get1<{ key: string }>(
-    "SELECT key FROM settings WHERE key = 'trash_subdir'",
+  const rows = await store.query<{ key: string; value: string }>(
+    "SELECT key, value FROM settings WHERE key IN ('trash_subdir', 'trash_dir', 'rclone_extractor_app_dir')",
   );
-  if (!oldSetting) return;
-  const newSetting = await store.get1<{ key: string }>(
-    "SELECT key FROM settings WHERE key = 'trash_dir'",
-  );
-  if (newSetting) {
-    await store.run("DELETE FROM settings WHERE key = 'trash_subdir'");
-  } else {
-    await store.run("UPDATE settings SET key = 'trash_dir' WHERE key = 'trash_subdir'");
-    console.log("migrated: renamed settings.trash_subdir to settings.trash_dir");
+  const values = new Map(rows.map((r) => [r.key, r.value]));
+  if (!values.has("rclone_extractor_app_dir")) {
+    let legacy: string | undefined;
+    for (const key of ["trash_subdir", "trash_dir"]) {
+      const value = values.get(key);
+      if (value !== undefined) legacy = value;
+    }
+    if (legacy !== undefined) {
+      await store.run(
+        "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)",
+        ["rclone_extractor_app_dir", legacy],
+      );
+    }
   }
+  await store.run("DELETE FROM settings WHERE key IN ('trash_subdir', 'trash_dir')");
 }
 
-/**
- * Add the `archives.last_run_id` column: which run last processed the
- * archive (NULL for archives never processed, or processed before this
- * migration). Powers the Logs page's per-run Archives tab. Idempotent; the
- * fresh-install schema already includes the column.
- */
 async function migrateArchivesLastRun(): Promise<void> {
   try {
     await store.run(
@@ -363,10 +308,6 @@ async function migrateArchivesLastRun(): Promise<void> {
   }
 }
 
-/**
- * Add `archives.parts`: a JSON array of companion volume paths for a
- * multivolume set. Idempotent; fresh schemas already include the column.
- */
 async function migrateArchivesParts(): Promise<void> {
   try {
     await store.run(
@@ -379,20 +320,28 @@ async function migrateArchivesParts(): Promise<void> {
   }
 }
 
-/**
- * Rename the RcloneX sliding-window setting to rclonex_archive_buffer_size
- * (bytes; 0 = disabled). Idempotent: writes the new key only when missing,
- * then drops the legacy keys. Runs before the defaults are inserted so a
- * legacy value is upgraded instead of silently replaced by the default.
- */
+const reviewColumnDefinitions = [
+  "review_state TEXT NOT NULL DEFAULT ''",
+  "review_decision TEXT",
+  "review_decided_at TEXT",
+  "files_total INTEGER NOT NULL DEFAULT 0",
+  "files_extracted INTEGER NOT NULL DEFAULT 0",
+  "files_failed INTEGER NOT NULL DEFAULT 0",
+  "review_data_path TEXT NOT NULL DEFAULT ''",
+];
+
+async function migrateArchivesReviewColumns(): Promise<void> {
+  for (const definition of reviewColumnDefinitions) {
+    const name = definition.split(" ")[0];
+    if (await columnExists("archives", name)) continue;
+    await store.run(`ALTER TABLE archives ADD COLUMN ${definition}`);
+  }
+}
+
 async function migrateArchivesStatusIndex(): Promise<void> {
   await store.run("CREATE INDEX IF NOT EXISTS idx_archives_status ON archives(status)");
 }
 
-/**
- * Persisted listing snapshot used when the operator opts into scan reuse.
- * Fresh schemas already include the table; existing databases get it here.
- */
 async function migrateScanListing(): Promise<void> {
   await store.run(
     "CREATE TABLE IF NOT EXISTS scan_listing(path TEXT PRIMARY KEY, size BIGINT NOT NULL, captured_at TEXT NOT NULL)",
@@ -425,12 +374,6 @@ async function migrateRclonexArchiveBufferSize(): Promise<void> {
   }
 }
 
-/**
- * Move the legacy single remote_flags value into the commands that used
- * it (promote, downloads). Runs before defaults are inserted so an
- * empty default cannot hide the legacy value. Copy-if-empty keeps a value a
- * user already set; the legacy key is removed on every path. Idempotent.
- */
 async function migrateRemoteFlags(): Promise<void> {
   const legacy = await store.get1<{ value: string }>(
     "SELECT value FROM settings WHERE key = ?",
@@ -438,7 +381,7 @@ async function migrateRemoteFlags(): Promise<void> {
   );
   if (!legacy) return;
   if (legacy.value) {
-    for (const field of EXTRA_FLAG_FIELDS.filter((f) => f.fromLegacyRemoteFlags)) {
+    for (const field of extra_flag_fields.filter((f) => f.fromLegacyRemoteFlags)) {
       const existing = await store.get1<{ value: string }>(
         "SELECT value FROM settings WHERE key = ?",
         [field.key],
@@ -461,7 +404,7 @@ async function migratePlaintextSecrets(): Promise<void> {
   );
   if (!encryptionEnabled()) {
     const anySecret = rows.some(
-      (r) => SECRET_KEYS.has(r.key) && r.value && !isEncrypted(r.value),
+      (r) => secret_keys.has(r.key) && r.value && !isEncrypted(r.value),
     );
     if (anySecret) {
       console.warn("encryption disabled: secrets stored in plaintext (set SECRET_KEY)");
@@ -469,7 +412,7 @@ async function migratePlaintextSecrets(): Promise<void> {
     return;
   }
   for (const row of rows) {
-    if (!SECRET_KEYS.has(row.key)) continue;
+    if (!secret_keys.has(row.key)) continue;
     if (!row.value || isEncrypted(row.value)) continue;
     await store.run(
       "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)",
@@ -493,7 +436,7 @@ export async function getSetting(
 }
 
 export async function setSetting(key: string, value: string): Promise<void> {
-  const stored = SECRET_KEYS.has(key) ? encrypt(value) : value;
+  const stored = secret_keys.has(key) ? encrypt(value) : value;
   await store.run(
     "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)",
     [key, stored],
@@ -509,4 +452,123 @@ export async function allSettings(): Promise<Record<string, string>> {
     out[r.key] = isEncrypted(r.value) ? (decrypt(r.value) ?? "") : r.value;
   }
   return out;
+}
+
+export type review_decision = "accept" | "reject";
+
+export type review_state =
+  | ""
+  | "awaiting_review"
+  | "pending"
+  | "applying"
+  | "applied";
+
+export type review_row = {
+  id: number;
+  path: string;
+  size: number;
+  parts: string;
+  last_run_id: number | null;
+  error_kind: string | null;
+  files_total: number;
+  files_extracted: number;
+  files_failed: number;
+  review_state: review_state;
+  review_decision: review_decision | null;
+  review_data_path: string;
+  review_decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+const reviewColumns =
+  "id, path, size, parts, last_run_id, error_kind, files_total, files_extracted, files_failed, review_state, review_decision, review_data_path, review_decided_at, created_at, updated_at";
+
+export async function listAwaitingReview(runId: number): Promise<review_row[]> {
+  return store.query<review_row>(
+    `SELECT ${reviewColumns} FROM archives WHERE last_run_id = ? AND review_state = 'awaiting_review' ORDER BY id`,
+    [runId],
+  );
+}
+
+export async function listReviewHistory(runId: number): Promise<review_row[]> {
+  return store.query<review_row>(
+    `SELECT ${reviewColumns} FROM archives WHERE last_run_id = ? AND review_state = 'applied' ORDER BY id`,
+    [runId],
+  );
+}
+
+export async function listPendingReviews(): Promise<review_row[]> {
+  return store.query<review_row>(
+    `SELECT ${reviewColumns} FROM archives WHERE review_state = 'pending' ORDER BY id`,
+  );
+}
+
+export async function requestReviewDecision(
+  id: number,
+  decision: review_decision,
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const row = await store.get1<{ review_state: review_state }>(
+    "UPDATE archives SET review_state = 'pending', review_decision = ?, review_decided_at = ?, updated_at = ? WHERE id = ? AND review_state = 'awaiting_review' RETURNING review_state",
+    [decision, now, now, id],
+  );
+  return row !== null;
+}
+
+export async function claimReviewDecision(id: number): Promise<boolean> {
+  const row = await store.get1<{ review_state: review_state }>(
+    "UPDATE archives SET review_state = 'applying', updated_at = ? WHERE id = ? AND review_state = 'pending' RETURNING review_state",
+    [new Date().toISOString(), id],
+  );
+  return row !== null;
+}
+
+export async function markReviewApplied(
+  id: number,
+  status: string,
+  errorKind: string | null,
+): Promise<void> {
+  await store.run(
+    "UPDATE archives SET review_state = 'applied', status = ?, error_kind = ?, updated_at = ? WHERE id = ? AND review_state = 'applying'",
+    [status, errorKind, new Date().toISOString(), id],
+  );
+}
+
+const review_claim_ttl_ms = 2 * 60 * 1000;
+
+export async function resetReviewApplying(): Promise<void> {
+  const claims = await store.query<{ id: number; updated_at: string }>(
+    "SELECT id, updated_at FROM archives WHERE review_state = 'applying'",
+  );
+  const now = Date.now();
+  for (const claim of claims) {
+    const at = Date.parse(String(claim.updated_at ?? ""));
+    if (Number.isFinite(at) && now - at < review_claim_ttl_ms) continue;
+    await store.run(
+      "UPDATE archives SET review_state = 'pending' WHERE id = ? AND review_state = 'applying'",
+      [claim.id],
+    );
+  }
+}
+
+export async function setAwaitingReview(
+  id: number,
+  counts: { total: number; extracted: number; failed: number },
+  reviewDataPath: string,
+  runId: number,
+): Promise<boolean> {
+  const row = await store.get1<{ review_state: review_state }>(
+    "UPDATE archives SET review_state = 'awaiting_review', files_total = ?, files_extracted = ?, files_failed = ?, review_data_path = ?, last_run_id = ?, updated_at = ? WHERE id = ? AND review_state <> 'applied' RETURNING review_state",
+    [
+      counts.total,
+      counts.extracted,
+      counts.failed,
+      reviewDataPath,
+      runId,
+      new Date().toISOString(),
+      id,
+    ],
+  );
+  return row !== null;
 }

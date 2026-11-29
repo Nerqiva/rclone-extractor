@@ -3,22 +3,6 @@ import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, rmSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/**
- * Per-directory, per-archive-family, per-run grouping rule:
- *
- * - The first archive of one archive family in one directory (this run)
- *   gets the usual pre-extraction inspection.
- * - The rest of that group whose names are related (incremental/decremental
- *   series or otherwise similar) are extracted first and inspected on the
- *   extracted tree instead (website dumps / torrent collections are skipped
- *   after extraction, mirroring the RcloneX fast path).
- * - If the first archive failed inspection (torrent/website/tiny/empty/
- *   unreadable/password) the whole group keeps pre-inspection.
- * - Unrelated names or a different family in the same directory are
- *   pre-inspected individually; grouping is not recursive.
- * - Group state is per run. Nothing is persisted.
- */
-
 let db:
   | typeof import("../src/db")
   | null = null;
@@ -60,6 +44,7 @@ beforeAll(async () => {
   const rcloneScript = `#!/bin/sh
 echo "rclone $*" >> "${rcloneLog}"
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$2" in
     *Rclone-Extractor-tmp*)
@@ -96,6 +81,7 @@ exit 0
   await db.initDb();
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
@@ -224,9 +210,8 @@ test("post-extraction inspection skips a website dump among the rest of the seri
     ["set/dump2.zip", "skipped", "website"],
   ]);
   const log = readLog();
-  // The skipped archive stays in place. It is never promoted or trashed.
-  expect(log).not.toMatch(/moveto[^\n]*dump2\.zip/);
-  expect(log).toContain("purge");
+  expect(log).toContain("/rclone-extractor-app/website_dumps/set/dump2.zip");
+  expect(log).toContain("/rclone-extractor-app/website_dumps/set/dump2");
 }, 10_000);
 
 test("post-extraction inspection skips a torrent collection among the rest of the series", async () => {
@@ -242,6 +227,7 @@ test("post-extraction inspection skips a torrent collection among the rest of th
     ["set/tor1.zip", "done", null],
     ["set/tor2.zip", "skipped", "torrent"],
   ]);
+  expect(readLog()).toContain("/rclone-extractor-app/torrent_dumps/set/tor2.zip");
 }, 10_000);
 
 test("an empty extracted tree is promoted as usual", async () => {

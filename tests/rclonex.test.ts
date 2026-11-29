@@ -33,6 +33,7 @@ beforeAll(async () => {
   mkdirSync(scanRoot, { recursive: true });
 
   const common = `if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$*" in
     *--recursive*)
@@ -72,6 +73,7 @@ ${common}`;
   await db.initDb();
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
@@ -112,7 +114,7 @@ test("all extraction uses rclonex when enabled; only first multivolume volume is
   }
 
   const rcLog = readLog(rcloneLog);
-  // Rclone still lists, inspects, promotes, cleans up and trashes. It never extracts.
+  // Rclone still lists, inspects, promotes, cleans up and moves to categories.
   expect(rcLog).toContain("archive list");
   expect(rcLog).toContain("big.zip");
   const rcExtracts = rcLog
@@ -126,25 +128,20 @@ test("inspection is skipped for rclonex formats by default, kept for zip", async
   await runEngine();
   const rxLog = readLog(rclonexLog);
   const rcLog = readLog(rcloneLog);
-  // rclonex formats: no archive list call at all.
   expect(rxLog).not.toContain("archive list");
-  // Zip still inspected through rclone.
   expect(rcLog).toContain("archive list");
 });
 
-test("RAR/7Z are never pre-inspected through rclone (inspection is post-extraction for rclonex)", async () => {
+test("a count-only archive list runs for RAR/7Z/ZIP but never for ISO", async () => {
   resetLogs();
   await runEngine();
   const rxLog = readLog(rclonexLog);
   const rcLog = readLog(rcloneLog);
-  // RAR/7Z never go through `archive list`: rclonex formats skip pre-extraction
-  // inspection and are validated after extraction instead.
   expect(rxLog).not.toContain("archive list");
-  // Zip, handled by rclone, is still inspected before extraction; only one
-  // `archive list` call in the whole run.
-  expect(rcLog.split("archive list").length - 1).toBe(1);
+  expect(rcLog.split("archive list").length - 1).toBe(4);
   expect(rcLog).toContain("archive list");
   expect(rcLog).toContain("big.zip");
+  expect(rcLog).not.toMatch(/archive list[^\n]*big\.iso/);
 });
 
 test("ISO archives are never pre-inspected. Extraction proceeds normally", async () => {

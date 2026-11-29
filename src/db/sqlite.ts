@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { DB_PATH, ensureDataDir } from "../config";
 import {
-  SQLITE_SCHEMA,
+  sqlite_schema,
   splitSchemaStatements,
   isTolerantSchemaStatement,
-  CRITICAL_TABLES,
+  critical_tables,
   schemaStmtPreview,
 } from "./schema";
 import type { Store } from "./index";
@@ -36,7 +36,7 @@ export class SqliteStore implements Store {
     }
     this.db = openConnection();
     this.db.exec("PRAGMA journal_mode=WAL;");
-    for (const stmt of splitSchemaStatements(SQLITE_SCHEMA)) {
+    for (const stmt of splitSchemaStatements(sqlite_schema)) {
       try {
         this.db.exec(`${stmt};`);
       } catch (e) {
@@ -49,7 +49,7 @@ export class SqliteStore implements Store {
         throw e;
       }
     }
-    for (const table of CRITICAL_TABLES) {
+    for (const table of critical_tables) {
       try {
         this.db.query(`SELECT 1 FROM ${table} LIMIT 1`).get();
       } catch (e) {

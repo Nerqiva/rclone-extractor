@@ -32,7 +32,7 @@ beforeAll(async () => {
   setSetting = db.setSetting;
   await db.initDb();
   await setSetting("scan_root", scanRoot);
-  await setSetting("trash_dir", "PinnedTrash");
+  await setSetting("rclone_extractor_app_dir", join(base, "appdir"));
   const eng = await import("../src/engine");
   runEngine = eng.runEngine;
   engineState = eng.engineState;
@@ -63,9 +63,9 @@ test("a failure before the guarded region does not block later starts", async ()
   expect(engineState.runId).toBeGreaterThan(0);
   expect(engineState.stage).toBe("finished");
   expect(engineState.running).toBe(false);
-  const row = await store.get1<{ trash_dir: string | null }>(
-    "SELECT trash_dir FROM runs WHERE id=?",
+  const row = await store.get1<{ rclone_extractor_app_dir: string | null }>(
+    "SELECT rclone_extractor_app_dir FROM runs WHERE id=?",
     [engineState.runId],
   );
-  expect(row?.trash_dir).toBe("PinnedTrash");
+  expect(row?.rclone_extractor_app_dir).toBe(join(base, "appdir"));
 }, 20_000);

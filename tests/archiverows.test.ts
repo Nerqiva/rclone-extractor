@@ -77,6 +77,16 @@ test("archives fragment renders pills per status", async () => {
   expect(html).toContain(">website<");
 });
 
+test("archive cards label awaiting review and category destinations", async () => {
+  const { renderArchiveLogRows } = await import("../src/archiverows");
+  const html = renderArchiveLogRows([
+    { id: 1, path: "incoming/a.zip", size: 1, status: "awaiting_review", error_kind: null, updated_at: new Date().toISOString(), parts: "" },
+    { id: 2, path: "incoming/b.zip", size: 1, status: "deleted", error_kind: null, updated_at: new Date().toISOString(), parts: "" },
+  ]);
+  expect(html).toContain('class="pill warn">awaiting review<');
+  expect(html).toContain('class="pill">in category<');
+});
+
 test("archives-fragment rejects a bad run id", async () => {
   expect((await app.request("/logs/archives-fragment?run=0")).status).toBe(404);
   expect((await app.request("/logs/archives-fragment?run=nope")).status).toBe(404);

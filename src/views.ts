@@ -1,12 +1,12 @@
-import { engineState, MAX_CONCURRENCY } from "./engine";
+import { engineState, max_concurrency } from "./engine";
 import { store, allSettings } from "./db";
 import { esc, info } from "./ui";
 import { formatBytes } from "./format";
 import { encryptionEnabled } from "./crypto";
 import { APP_PASSWORD, RCLONE_CONF } from "./config";
-import { TMP_DIR } from "./tmpdir";
-import { TRASH } from "./archive";
-import { EXTRA_FLAG_FIELDS } from "./extraflags";
+import { tmp_dir } from "./tmpdir";
+import { app_dir_setting_key } from "./appdir";
+import { extra_flag_fields } from "./extraflags";
 
 function queueToggleButton(): string {
   const queued = [...engineState.jobs.values()].filter((j) => j.status === "queued").length;
@@ -209,7 +209,7 @@ export async function configForm(note = ""): Promise<string> {
   )}
   ${section(
     "Extra flags",
-    EXTRA_FLAG_FIELDS.map((field) =>
+    extra_flag_fields.map((field) =>
       settingRow(
         field.label,
         s[field.key] || "none",
@@ -229,10 +229,10 @@ export async function configForm(note = ""): Promise<string> {
     settingRow(
       "Concurrency",
       s.concurrency ?? "1",
-      `<label class="field"><input type="number" name="concurrency" min="1" max="${MAX_CONCURRENCY}" step="1" value="${esc(s.concurrency ?? "1")}" aria-label="Concurrency"></label>`,
+      `<label class="field"><input type="number" name="concurrency" min="1" max="${max_concurrency}" step="1" value="${esc(s.concurrency ?? "1")}" aria-label="Concurrency"></label>`,
       {
         key: "concurrency",
-        desc: `Archives processed at the same time (1 to ${MAX_CONCURRENCY}). The scan and queue stay serial. Applies from the next run.`,
+        desc: `Archives processed at the same time (1 to ${max_concurrency}). The scan and queue stay serial. Applies from the next run.`,
       },
     ) +
     settingRow(
@@ -241,7 +241,7 @@ export async function configForm(note = ""): Promise<string> {
       `<label class="field"><input type="number" name="retry_cooldown_seconds" min="0" max="86400" step="1" value="${esc(s.retry_cooldown_seconds ?? "60")}" aria-label="Retry cooldown"></label>`,
       {
         key: "retry_cooldown_seconds",
-        desc: "Wait before retrying a failed extract, move or trash. Each retry doubles the wait (default 60s).",
+        desc: "Wait before retrying a failed extract or move. Each retry doubles the wait (default 60s).",
       },
     ) +
     settingRow(
@@ -299,15 +299,15 @@ export async function configForm(note = ""): Promise<string> {
     "Extract",
     settingRow(
       "Extract to",
-      s.tmp_dir || TMP_DIR,
-      `<label class="field"><input type="text" name="tmp_dir" value="${esc(s.tmp_dir ?? "")}" placeholder="${TMP_DIR}" aria-label="Extract to"></label>`,
+      s.tmp_dir || tmp_dir,
+      `<label class="field"><input type="text" name="tmp_dir" value="${esc(s.tmp_dir ?? "")}" placeholder="${tmp_dir}" aria-label="Extract to"></label>`,
       { key: "tmp_dir", desc: "Where archives are unpacked. Relative paths resolve inside the scan root." },
     ) +
     settingRow(
-      "Trash folder",
-      s.trash_dir ?? TRASH,
-      `<label class="field"><input type="text" name="trash_dir" value="${esc(s.trash_dir ?? TRASH)}" aria-label="Trash folder"></label>`,
-      { key: "trash_dir", desc: "Where processed archives are moved. A relative path stays inside the scan root; a remote path such as remote:Trash is used as-is." },
+      "App directory",
+      s[app_dir_setting_key] || "not set",
+      `<label class="field"><input type="text" name="${app_dir_setting_key}" value="${esc(s[app_dir_setting_key] ?? "")}" placeholder="/local/path or remote:path" aria-label="App directory"></label>`,
+      { key: app_dir_setting_key, desc: "Full path for categorized archives: /local/path or remote:path. Each archive keeps its path relative to the scan root under its category." },
     ),
   )}
   ${section(

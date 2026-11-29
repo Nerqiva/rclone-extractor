@@ -26,21 +26,22 @@ export interface ArchiveLogRow {
   parts: string;
 }
 
-export const ARCHIVE_ROW_LIMIT = 500;
+export const archive_row_limit = 500;
 
 export async function readArchiveLogRows(runId: number): Promise<ArchiveLogRow[]> {
   return store.query<ArchiveLogRow>(
     "SELECT id, path, size, status, error_kind, updated_at, parts FROM archives WHERE last_run_id = ? ORDER BY updated_at ASC, id ASC LIMIT ?",
-    [runId, ARCHIVE_ROW_LIMIT],
+    [runId, archive_row_limit],
   );
 }
 
-const PILL: Record<string, [string, string]> = {
+const pill_classes: Record<string, [string, string]> = {
   done: ["ok", "done"],
   failed: ["err", "failed"],
   skipped: ["warn", "skipped"],
   extracting: ["warn", "extracting"],
-  deleted: ["", "in trash"],
+  deleted: ["", "in category"],
+  awaiting_review: ["warn", "awaiting review"],
   queued: ["", "queued"],
 };
 
@@ -55,7 +56,7 @@ export function renderArchiveLogRows(
       const idAttr = encodeURIComponent(String(id));
       const name = baseNameOf(r.path) || r.path;
       const parts = parseArchiveParts(r.parts).length + 1;
-      const [pillCls, basePill] = PILL[r.status] ?? ["", r.status];
+      const [pillCls, basePill] = pill_classes[r.status] ?? ["", r.status];
       const pillMarkup = r.error_kind
         ? pill(r.error_kind, pillCls || "err")
         : pill(basePill, pillCls);
@@ -98,5 +99,5 @@ export function renderArchiveLogRows(
       </div>`;
     })
     .join("");
-  return `${capNotice(rows.length, ARCHIVE_ROW_LIMIT, "archives of this run")}<div class="error-grid">${cards}</div>`;
+  return `${capNotice(rows.length, archive_row_limit, "archives of this run")}<div class="error-grid">${cards}</div>`;
 }

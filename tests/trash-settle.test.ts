@@ -12,8 +12,6 @@ function runStopProbe(sourcePresent: boolean) {
   mkdirSync(scanRoot, { recursive: true });
   const dataDir = join(base, "data");
 
-  // lsl reports the trash copy; the source is absent unless the archive was
-  // re-uploaded. Extraction hangs so the stop lands mid-flight.
   const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsf" ]; then echo "./victim.zip;100000"; exit 0; fi
@@ -24,7 +22,7 @@ fi
 if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then exec sleep 60; fi
 if [ "$1" = "lsl" ]; then
   case "$2" in
-    */.Trash/*) echo "present"; exit 0 ;;
+    */complete_extraction/*) echo "present"; exit 0 ;;
     *) if [ "\${RCLONE_SOURCE_PRESENT:-0}" = "1" ]; then echo "present"; fi; exit 0 ;;
   esac
 fi
@@ -39,6 +37,7 @@ import { initDb, store, setSetting } from "./src/db";
 import { runEngine, engineState, forceStopEngine } from "./src/engine";
 await initDb();
 await setSetting("scan_root", process.env.SCAN_ROOT);
+await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
 await setSetting("min_archive_size", "0");
 await setSetting("max_archive_size", "0");
 const engine = runEngine();
@@ -83,13 +82,13 @@ function probeState(result: ReturnType<typeof spawnSync>) {
   };
 }
 
-test("hard stop finalizes as done when the trash copy already exists", () => {
+test("hard stop finalizes as done when the category copy already exists", () => {
   const state = probeState(runStopProbe(false));
   expect(state.statuses).toEqual(["done"]);
   expect(state.lines.some((l: string) => l.includes("finalized as done"))).toBe(true);
 }, 40_000);
 
-test("a stale trash copy does not finalize a re-uploaded archive as done", () => {
+test("a stale category copy does not finalize a re-uploaded archive as done", () => {
   const state = probeState(runStopProbe(true));
   expect(state.statuses).toEqual(["queued"]);
   expect(state.lines.some((l: string) => l.includes("finalized as done"))).toBe(false);

@@ -19,10 +19,13 @@ beforeAll(async () => {
   recoverStale = (await import("../src/engine")).recoverStale;
 });
 
-test("the runs.trash_dir schema is idempotent", async () => {
+test("the runs.rclone_extractor_app_dir schema is idempotent", async () => {
   await initDb();
   const cols = await store.query<{ name: string }>("PRAGMA table_info(runs)");
-  expect(cols.filter((c) => c.name === "trash_dir")).toHaveLength(1);
+  expect(cols.filter((c) => c.name === "rclone_extractor_app_dir")).toHaveLength(
+    1,
+  );
+  expect(cols.filter((c) => c.name === "trash_dir")).toHaveLength(0);
   expect(cols.filter((c) => c.name === "trash_subdir")).toHaveLength(0);
 });
 
@@ -54,17 +57,12 @@ test("resume off marks stale extracting rows failed/killed", async () => {
   expect(row?.error_kind).toBe("killed");
 });
 
-/**
- * Crash recovery runs in a child process with a stub remote. The run row
- * carries the trash_dir pinned at run start; the current setting is set
- * to a different value to simulate a mid-run config change.
- */
 function runRecoveryProbe(opts: {
-  runTrash: string | null;
-  currentTrash: string;
-  trashCopyIn: string;
+  runAppDir: string | null;
+  currentAppDir: string;
+  appDirCopyIn: string;
 }) {
-  const base = mkdtempSync(join(tmpdir(), "rx-recover-trash-"));
+  const base = mkdtempSync(join(tmpdir(), "rx-recover-appdir-"));
   const binDir = join(base, "bin");
   mkdirSync(binDir, { recursive: true });
   const scanRoot = join(base, "scan");
@@ -73,7 +71,7 @@ function runRecoveryProbe(opts: {
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsl" ]; then
   case "$2" in
-    *"/${opts.trashCopyIn}/"*) echo "present" ;;
+    *"/${opts.appDirCopyIn}/"*) echo "present" ;;
   esac
   exit 0
 fi
@@ -88,12 +86,12 @@ import { initDb, store, setSetting } from "./src/db";
 import { recoverStale } from "./src/engine";
 await initDb();
 await setSetting("scan_root", process.env.SCAN_ROOT);
-await setSetting("trash_dir", process.env.CURRENT_TRASH);
+await setSetting("rclone_extractor_app_dir", process.env.CURRENT_APP_DIR);
 const old = new Date(Date.now() - 11 * 60 * 1000).toISOString();
-const runTrash = process.env.RUN_TRASH;
+const runAppDir = process.env.RUN_APP_DIR;
 const runId = await store.insertReturningId(
-  "INSERT INTO runs(started_at, last_touch_at, trash_dir) VALUES(?, ?, ?)",
-  [old, old, runTrash === "NULL" ? null : runTrash],
+  "INSERT INTO runs(started_at, last_touch_at, rclone_extractor_app_dir) VALUES(?, ?, ?)",
+  [old, old, runAppDir === "NULL" ? null : runAppDir],
 );
 await store.run(
   "INSERT INTO archives(path, size, status, created_at, updated_at, last_run_id) VALUES('victim.zip', 5, 'extracting', 't', 't', ?)",
@@ -116,8 +114,8 @@ await store.close();
       DATA_DIR: join(base, "data"),
       SCAN_ROOT: scanRoot,
       DATABASE_URL: "",
-      CURRENT_TRASH: opts.currentTrash,
-      RUN_TRASH: opts.runTrash ?? "NULL",
+      CURRENT_APP_DIR: opts.currentAppDir,
+      RUN_APP_DIR: opts.runAppDir ?? "NULL",
     },
     encoding: "utf8",
     timeout: 20_000,
@@ -132,21 +130,21 @@ await store.close();
   };
 }
 
-test("recovery looks in the trash dir pinned on the run, not the current setting", () => {
+test("recovery uses the app dir pinned on the run, not the current setting", () => {
   const state = runRecoveryProbe({
-    runTrash: "OldTrash",
-    currentTrash: "NewTrash",
-    trashCopyIn: "OldTrash",
+    runAppDir: "/scan/OldTrash",
+    currentAppDir: "/scan/NewTrash",
+    appDirCopyIn: "OldTrash",
   });
   expect(state.status).toBe("done");
   expect(state.lines.some((l) => l.includes("finalized as done"))).toBe(true);
 });
 
-test("a trash copy only under the changed setting is not used to settle the run", () => {
+test("a copy only under the changed setting is not used to settle the run", () => {
   const state = runRecoveryProbe({
-    runTrash: "OldTrash",
-    currentTrash: "NewTrash",
-    trashCopyIn: "NewTrash",
+    runAppDir: "/scan/OldTrash",
+    currentAppDir: "/scan/NewTrash",
+    appDirCopyIn: "NewTrash",
   });
   expect(state.status).toBe("queued");
   expect(state.lines.some((l) => l.includes("finalized as done"))).toBe(false);
@@ -154,9 +152,9 @@ test("a trash copy only under the changed setting is not used to settle the run"
 
 test("legacy runs without a pinned value still use the current setting", () => {
   const state = runRecoveryProbe({
-    runTrash: null,
-    currentTrash: "OldTrash",
-    trashCopyIn: "OldTrash",
+    runAppDir: null,
+    currentAppDir: "/scan/OldTrash",
+    appDirCopyIn: "OldTrash",
   });
   expect(state.status).toBe("done");
 });

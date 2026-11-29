@@ -13,6 +13,7 @@ test("purgeStaleTemp leaves live peers' run directories alone", () => {
   mkdirSync(tmpAbs, { recursive: true });
   const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   printf 'run_123/\\nrun_456/\\n'
   exit 0

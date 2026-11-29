@@ -21,8 +21,8 @@ fi
 if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then exec sleep 60; fi
 if [ "$1" = "lsl" ]; then
   case "$2" in
-    */.Trash/mv.part1.rar) echo "present"; exit 0 ;;
-    */.Trash/mv.part2.rar)
+    */complete_extraction/mv.part1.rar) echo "present"; exit 0 ;;
+    */complete_extraction/mv.part2.rar)
       if [ "\${RCLONE_ALL_PARTS_TRASHED:-0}" = "1" ]; then echo "present"; fi
       exit 0 ;;
     *) exit 0 ;;
@@ -39,6 +39,7 @@ import { initDb, store, setSetting } from "./src/db";
 import { runEngine, engineState, forceStopEngine } from "./src/engine";
 await initDb();
 await setSetting("scan_root", process.env.SCAN_ROOT);
+await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
 await setSetting("min_archive_size", "0");
 await setSetting("max_archive_size", "0");
 const engine = runEngine();
@@ -85,7 +86,7 @@ function probeState(result: ReturnType<typeof spawnSync>) {
   };
 }
 
-test("a hard stop finalizes a set only when every part is in trash", () => {
+test("a hard stop finalizes a set only when every part is in its category", () => {
   const state = probeState(runStopProbe(true));
   expect(state.statuses).toEqual(["done"]);
   expect(JSON.parse(state.parts[0])).toEqual(["mv.part2.rar"]);

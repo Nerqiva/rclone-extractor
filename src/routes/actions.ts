@@ -12,21 +12,24 @@ import {
   performPasswordMove,
   queuePasswordMove,
   parseConcurrency,
-  MAX_CONCURRENCY,
+  max_concurrency,
   parseCooldownSeconds,
+  applyPendingReviewDecisions,
 } from "../engine";
 import { esc, toastTriggerHeaders } from "../ui";
 import { normalizeRcloneConf } from "../rcloneconf";
 import { Rclone, pendingRcloneConfNotice, syncConfWorkingCopy } from "../rclone";
-import { parseTmpDir, tmpRootPath, TMP_DIR } from "../tmpdir";
+import { parseTmpDir, tmpRootPath, tmp_dir } from "../tmpdir";
 import { loadTmpDirSettings } from "../tmpsweep";
-import { parseTrashDir, TRASH } from "../archive";
+import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "../appdir";
+import { requestReviewDecision } from "../db";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { controlsFragment, configForm, queueSkipButton } from "../views";
 import { progressPanel } from "./dashboard";
-import { EXTRA_FLAG_FIELDS, validateExtraFlags } from "../extraflags";
+import { reviewSections } from "./pages";
+import { extra_flag_fields, validateExtraFlags } from "../extraflags";
 
-const MAX_CONF_BYTES = 5 * 1024 * 1024;
+const max_conf_bytes = 5 * 1024 * 1024;
 
 /**
  * Parse an MB/GB size field into bytes. "0" (or an empty field, stored by the
@@ -154,7 +157,7 @@ actions.post("/run/queue-toggle", async (c) => {
   );
 });
 
-const SETTING_KEYS = [
+const setting_keys = [
   "scan_root",
   "lsf_extra_flags",
   "archive_list_extra_flags",
@@ -172,7 +175,7 @@ const SETTING_KEYS = [
   "max_archive_size",
   "sort_by",
   "sort_dir",
-  "trash_dir",
+  app_dir_setting_key,
   "tmp_dir",
 ];
 
@@ -184,7 +187,7 @@ actions.post("/config", async (c) => {
   // output warns but never blocks configuration.
   const flagProblems: string[] = [];
   const flagWarnings: string[] = [];
-  for (const field of EXTRA_FLAG_FIELDS) {
+  for (const field of extra_flag_fields) {
     const raw = form.get(field.key);
     if (raw === null) continue;
     const check = await validateExtraFlags(field, String(raw).trim());
@@ -203,7 +206,7 @@ actions.post("/config", async (c) => {
   const confFile = form.get("rclone_conf_file");
   const confField = form.get("rclone_conf");
   let normalizedConf: string | null = null;
-  if (confFile instanceof File && confFile.size > MAX_CONF_BYTES) {
+  if (confFile instanceof File && confFile.size > max_conf_bytes) {
     return c.html(
       await configForm(`<p class="note err">rclone.conf is too large</p>`),
       200,
@@ -219,35 +222,42 @@ actions.post("/config", async (c) => {
   const scanRootNew = form.get("scan_root") !== null
     ? String(form.get("scan_root"))
     : ((await getSetting("scan_root", "")) ?? "");
-  const trashRawValue = form.get("trash_dir") !== null
-    ? String(form.get("trash_dir"))
-    : ((await getSetting("trash_dir", TRASH)) ?? TRASH);
-  let trashSpec: ReturnType<typeof parseTrashDir> | undefined;
-  if (form.get("trash_dir") !== null) {
-    const parsedTrash = parseTrashDir(trashRawValue);
-    if (!parsedTrash) {
-      return c.html(
-        await configForm(
-          `<p class="note err">trash_dir is not a usable path (no &quot;..&quot;, control characters or bare remote names).</p>`,
-        ),
-        200,
-        toastTriggerHeaders("trash_dir is not usable", "err"),
-      );
+  let appDirSpec: AppDirSpec | null = null;
+  let storedAppDir: string | undefined;
+  const appDirRaw = form.get(app_dir_setting_key);
+  if (appDirRaw !== null) {
+    const raw = String(appDirRaw).trim();
+    if (raw === "") {
+      storedAppDir = "";
+    } else {
+      const parsed = parseAppDir(raw);
+      if (!parsed) {
+        return c.html(
+          await configForm(
+            `<p class="note err">${esc(app_dir_setting_key)} must be a full path: /local/path or remote:path.</p>`,
+          ),
+          200,
+          toastTriggerHeaders("app directory must be a full path", "err"),
+        );
+      }
+      appDirSpec = parsed;
+      storedAppDir = parsed.value;
     }
-    trashSpec = parsedTrash;
   }
-  const trashNew =
-    trashSpec ?? parseTrashDir(trashRawValue) ?? parseTrashDir(TRASH)!;
+  const effectiveAppDir =
+    appDirRaw === null
+      ? parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "")
+      : appDirSpec;
   let storedTmpDir: string | undefined;
   const tmpRaw = form.get("tmp_dir") === null ? undefined : String(form.get("tmp_dir") ?? "").trim();
   if (tmpRaw !== undefined) {
     const spec = tmpRaw
-      ? parseTmpDir(tmpRaw, scanRootNew, trashNew)
-      : { kind: "relative" as const, value: TMP_DIR };
+      ? parseTmpDir(tmpRaw, scanRootNew, effectiveAppDir)
+      : { kind: "relative" as const, value: tmp_dir };
     if (!spec) {
       return c.html(
         await configForm(
-          `<p class="note err">tmp_dir is not a usable location (check for &quot;..&quot;, empty segments, or that it does not overlap the trash dir).</p>`,
+          `<p class="note err">tmp_dir is not a usable location (check for &quot;..&quot;, empty segments, or that it does not overlap the app directory).</p>`,
         ),
         200,
         toastTriggerHeaders("tmp_dir is not usable", "err"),
@@ -317,7 +327,7 @@ actions.post("/config", async (c) => {
     if (parsed === null) {
       return c.html(
         await configForm(
-          `<p class="note err">concurrency must be a whole number between 1 and ${MAX_CONCURRENCY}.</p>`,
+          `<p class="note err">concurrency must be a whole number between 1 and ${max_concurrency}.</p>`,
         ),
         200,
         toastTriggerHeaders("concurrency is invalid", "err"),
@@ -401,17 +411,17 @@ actions.post("/config", async (c) => {
     normalizedConf = parsed.base64;
   }
 
-  for (const key of SETTING_KEYS) {
+  for (const key of setting_keys) {
     if (key === "rclone_conf") continue;
-    if (key === "tmp_dir") continue; // stored normalized below
-    if (key === "trash_dir") continue; // stored normalized below
-    if (key === "max_archive_size") continue; // stored normalized below (bytes)
+    if (key === "tmp_dir") continue;
+    if (key === app_dir_setting_key) continue;
+    if (key === "max_archive_size") continue;
     if (key === "concurrency") continue; // stored normalized below
     if (key === "retry_cooldown_seconds") continue; // stored normalized below
     const value = form.get(key);
     if (value !== null) await setSetting(key, String(value));
   }
-  if (trashSpec !== undefined) await setSetting("trash_dir", trashSpec.value);
+  if (storedAppDir !== undefined) await setSetting(app_dir_setting_key, storedAppDir);
   if (storedTmpDir !== undefined) await setSetting("tmp_dir", storedTmpDir);
   if (maxArchiveSizeStored !== undefined) {
     await setSetting("max_archive_size", maxArchiveSizeStored);
@@ -521,7 +531,8 @@ async function purgeAppTempDirs(): Promise<
   | { ok: true; purged: number; failed: number }
   | { ok: false }
 > {
-  const tmp = await loadTmpDirSettings();
+  const appDir = parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "");
+  const tmp = await loadTmpDirSettings(appDir ?? undefined);
   if (!tmp.spec) return { ok: false };
   const rc = await Rclone.fromSettings();
   const res = await rc.purgeStaleTemp(
@@ -535,20 +546,14 @@ function tempPurgeNote(p: Awaited<ReturnType<typeof purgeAppTempDirs>>): string 
   return ` Purged ${p.purged} stale temp dir(s)${p.failed ? ` (${p.failed} failed)` : ""}.`;
 }
 
-const RUNNING_GUARD = `<p class="note err">Task is running. Stop it first.</p>`;
-const RUNNING_GUARD_HEADERS = toastTriggerHeaders("Stop the task first.", "err");
+const running_guard = `<p class="note err">Task is running. Stop it first.</p>`;
+const running_guard_headers = toastTriggerHeaders("Stop the task first.", "err");
 
 async function passwordListResponse(c: Context, toast: string, toastKind: "ok" | "err" = "ok"): Promise<Response> {
   const rows = await readPasswordRows();
   return c.html(renderPasswordList(rows), 200, toastTriggerHeaders(toast, toastKind));
 }
 
-// Password-section actions (Errors page). A password-protected archive is
-// moved into the trash subdir (never deleted outright), and can be restored
-// afterwards: back into the queue, error_kind cleared, so the next run
-// retries it. Both moves refuse to overwrite anything already in place.
-// While a run is active the move is queued and applied at the next archive
-// boundary; performPasswordMove re-runs every check when it finally executes.
 async function movePasswordArchive(
   c: Context,
   direction: "delete" | "restore",
@@ -564,7 +569,7 @@ async function movePasswordArchive(
     return passwordListResponse(
       c,
       direction === "delete"
-        ? "Queued. The archive will move to trash when the current archive finishes."
+        ? "Queued. The archive will move to its category when the current archive finishes."
         : "Queued. The archive will be restored when the current archive finishes.",
     );
   }
@@ -573,16 +578,54 @@ async function movePasswordArchive(
     return passwordListResponse(c, result.message, result.level);
   }
   if (result.kind === "dropped") {
-    return passwordListResponse(c, "The file is no longer in the trash; the entry was removed.");
+    return passwordListResponse(c, "The file is no longer in its category; the entry was removed.");
   }
   return passwordListResponse(
     c,
-    result.direction === "delete" ? "Moved to trash." : "Restored. Queued for the next run.",
+    result.direction === "delete" ? "Moved to its category." : "Restored. Queued for the next run.",
   );
 }
 
 actions.post("/archives/:id/delete", (c) => movePasswordArchive(c, "delete"));
 actions.post("/archives/:id/restore", (c) => movePasswordArchive(c, "restore"));
+
+async function reviewDecisionResponse(
+  c: Context,
+  decision: "accept" | "reject",
+): Promise<Response> {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.html(await reviewSections(0), 200, toastTriggerHeaders("Not found.", "err"));
+  }
+  const row = await store.get1<{ last_run_id: number | null }>(
+    "SELECT last_run_id FROM archives WHERE id = ?",
+    [id],
+  );
+  if (!row) {
+    return c.html(await reviewSections(0), 200, toastTriggerHeaders("Not found.", "err"));
+  }
+  const runId = Number(row.last_run_id ?? 0);
+  if (!(await requestReviewDecision(id, decision))) {
+    return c.html(
+      await reviewSections(runId),
+      200,
+      toastTriggerHeaders("This archive is no longer awaiting a decision.", "err"),
+    );
+  }
+  if (!engineState.running) await applyPendingReviewDecisions();
+  return c.html(
+    await reviewSections(runId),
+    200,
+    toastTriggerHeaders(
+      decision === "accept"
+        ? "Accepted. Extracted files are kept and the archive moved to partial extraction."
+        : "Rejected. Extracted files were removed and the archive moved to failed archives.",
+    ),
+  );
+}
+
+actions.post("/awaiting-review/:id/accept", (c) => reviewDecisionResponse(c, "accept"));
+actions.post("/awaiting-review/:id/reject", (c) => reviewDecisionResponse(c, "reject"));
 
 // Clear queues: allowed even while a task is running. Deletes queued
 // archives (and their log rows); a running engine skips rows that are no
@@ -625,7 +668,7 @@ async function wipeEverything(): Promise<string> {
 // Clear logs: wipes logs and errors only. Runs and archives are kept.
 actions.post("/maintenance/logs", async (c) => {
   if (engineState.running) {
-    return c.html(RUNNING_GUARD, 200, RUNNING_GUARD_HEADERS);
+    return c.html(running_guard, 200, running_guard_headers);
   }
   await store.run("DELETE FROM log_lines");
   await store.run("UPDATE archives SET error_kind=NULL");
@@ -639,7 +682,7 @@ actions.post("/maintenance/logs", async (c) => {
 /** Manual purge of stale temp dirs (boot/sweep parity). */
 actions.post("/maintenance/tmp-purge", async (c) => {
   if (engineState.running) {
-    return c.html(RUNNING_GUARD, 200, RUNNING_GUARD_HEADERS);
+    return c.html(running_guard, 200, running_guard_headers);
   }
   try {
     const p = await purgeAppTempDirs();
@@ -672,7 +715,7 @@ actions.post("/maintenance/tmp-purge", async (c) => {
 
 actions.post("/maintenance/all", async (c) => {
   if (engineState.running) {
-    return c.html(RUNNING_GUARD, 200, RUNNING_GUARD_HEADERS);
+    return c.html(running_guard, 200, running_guard_headers);
   }
   const purgeNote = await wipeEverything();
   return c.html(

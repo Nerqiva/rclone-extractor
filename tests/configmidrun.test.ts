@@ -99,6 +99,7 @@ exit 0
   setSetting = db.setSetting;
   getSetting = db.getSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", join(dataDir, "app"));
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");

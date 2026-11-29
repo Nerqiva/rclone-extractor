@@ -161,6 +161,7 @@ beforeAll(async () => {
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   echo "$*" >> "${argvMarker}"
   echo "./edge.zip;${MB}"
@@ -188,6 +189,7 @@ exit 0
   await db.initDb();
   const setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   // 1 MB min / 5 MB max; edge.zip (exactly 1 MB) and limit.zip (exactly
   // 5 MB) are kept, toobig/toosmall dropped.

@@ -16,6 +16,7 @@ test("purgeStaleTemp purges only app-layout dirs inside the temp root", () => {
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$2" in
     *${tmpAbs}*)
@@ -72,6 +73,7 @@ test("purgeStaleResume keeps only archive ids passed in the keep set", () => {
 
   const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$2" in
     *${tmpAbs}/resume*)

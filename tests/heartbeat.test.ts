@@ -10,8 +10,6 @@ delete process.env.DATABASE_URL;
 const markDir = join(base, "markers");
 mkdirSync(markDir, { recursive: true });
 
-// Mock rclone: exit 3 means confirmed absence, exit 0 with output means the
-// path exists. Only the trash copy appears when the marker file exists.
 const binDir = join(base, "bin");
 mkdirSync(binDir, { recursive: true });
 const scanRoot = join(base, "scan");
@@ -20,7 +18,7 @@ const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsl" ]; then
   case "$*" in
-    */trash/stuck*)
+    */complete_extraction/stuck*)
       if [ -f "${markDir}/stuck" ]; then printf '5 t f.txt\\n'; exit 0; fi
       exit 3 ;;
     *) exit 3 ;;
@@ -39,7 +37,7 @@ beforeAll(async () => {
   store = db.store;
   await db.initDb();
   await db.setSetting("scan_root", scanRoot);
-  await db.setSetting("trash_dir", "trash");
+  await db.setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   recoverStale = (await import("../src/engine")).recoverStale;
 });
 
@@ -68,7 +66,7 @@ async function insertRun(started: string, touched: string | null): Promise<numbe
   return Number((await store.get1<{ id: number }>("SELECT id FROM runs ORDER BY id"))?.id);
 }
 
-test("settleTrash finalizes an archive whose trash copy exists", async () => {
+test("recovery finalizes an archive whose category copy exists", async () => {
   writeFileSync(`${markDir}/stuck`, "");
   await insertExtracting("stuck.zip", 0);
   const n = await recoverStale(true, "test", -1, true);
@@ -80,7 +78,7 @@ test("settleTrash finalizes an archive whose trash copy exists", async () => {
   expect(row?.error_kind).toBeNull();
 });
 
-test("settleTrash re-queues when the trash copy is gone", async () => {
+test("recovery re-queues when the category copy is gone", async () => {
   await insertExtracting("stuck.zip", 0);
   const n = await recoverStale(true, "test", -1, true);
   expect(n).toBe(1);

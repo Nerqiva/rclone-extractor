@@ -1,15 +1,15 @@
 
-const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+const byte_units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "—";
   let v = n;
   let i = 0;
-  while (v >= 1024 && i < BYTE_UNITS.length - 1) {
+  while (v >= 1024 && i < byte_units.length - 1) {
     v /= 1024;
     i++;
   }
-  return `${i === 0 ? Math.round(v) : v.toFixed(v >= 10 ? 1 : 2)} ${BYTE_UNITS[i]}`;
+  return `${i === 0 ? Math.round(v) : v.toFixed(v >= 10 ? 1 : 2)} ${byte_units[i]}`;
 }
 
 export function formatRate(bytesPerSec: number | null): string {

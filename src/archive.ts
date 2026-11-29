@@ -1,9 +1,6 @@
 import { baseNameOf } from "./domain";
 
-/** Default trash directory (override with the trash_dir setting). */
-export const TRASH = ".Trash";
-
-const SUPPORTED = [
+const supported = [
   ".tar.gz",
   ".tar.bz2",
   ".tar.lz4",
@@ -26,7 +23,7 @@ const SUPPORTED = [
 ];
 // RcloneX (Nerqiva/rclonex) adds these to `archive extract`; upstream rclone
 // does not know them. RcloneX is always enabled, so they are always queued.
-const RCLONEX_SUPPORTED = [".rar", ".7z", ".iso"];
+const rclonex_supported = [".rar", ".7z", ".iso"];
 
 export type MultiVolume = { kind: "rar" | "7z"; index: number };
 
@@ -55,12 +52,12 @@ export function isRclonexFormat(name: string): boolean {
   if (mv) {
     return mv.index === 1;
   }
-  return RCLONEX_SUPPORTED.some((suffix) => lower.endsWith(suffix));
+  return rclonex_supported.some((suffix) => lower.endsWith(suffix));
 }
 
 export function isSupported(name: string): boolean {
   const lower = name.toLowerCase();
-  if (SUPPORTED.some((suffix) => lower.endsWith(suffix))) return true;
+  if (supported.some((suffix) => lower.endsWith(suffix))) return true;
   return isRclonexFormat(name);
 }
 
@@ -123,7 +120,7 @@ export function parseArchiveParts(raw: unknown): string[] {
  */
 export function archiveIncludePatterns(): string[] {
   return [
-    ...SUPPORTED.map((suffix) => `*${suffix}`),
+    ...supported.map((suffix) => `*${suffix}`),
     "*.rar",
     "*.7z",
     "*.7z.[0-9][0-9][0-9]",
@@ -132,7 +129,7 @@ export function archiveIncludePatterns(): string[] {
   ];
 }
 
-const STEM_SUFFIXES = [...SUPPORTED, ...RCLONEX_SUPPORTED];
+const stem_suffixes = [...supported, ...rclonex_supported];
 
 // Canonical grouping for the archive families the per-directory rule keys on.
 // Aliases of one format share one key (.tgz is .tar.gz), so a directory
@@ -140,7 +137,7 @@ const STEM_SUFFIXES = [...SUPPORTED, ...RCLONEX_SUPPORTED];
 // formats map to null: they never enter the pre-inspection path this rule
 // optimizes. Multivolume markers are not in the map either, so multivolume
 // names return null by design.
-const FAMILY_BY_SUFFIX: Record<string, string> = {
+const family_by_suffix: Record<string, string> = {
   ".zip": "zip",
   ".tar": "tar",
   ".tar.gz": "tar.gz",
@@ -169,9 +166,9 @@ const FAMILY_BY_SUFFIX: Record<string, string> = {
  */
 export function archiveFamily(base: string): string | null {
   const lower = base.toLowerCase();
-  for (const suffix of STEM_SUFFIXES) {
+  for (const suffix of stem_suffixes) {
     if (lower.endsWith(suffix)) {
-      return FAMILY_BY_SUFFIX[suffix] ?? null;
+      return family_by_suffix[suffix] ?? null;
     }
   }
   return null;
@@ -180,7 +177,7 @@ export function archiveFamily(base: string): string | null {
 /** Stem used for filename similarity: base name minus the matched suffix. */
 function stemForCompare(base: string): string {
   const lower = base.toLowerCase();
-  for (const suffix of STEM_SUFFIXES) {
+  for (const suffix of stem_suffixes) {
     if (lower.endsWith(suffix)) {
       return base.slice(0, base.length - suffix.length);
     }
@@ -214,7 +211,7 @@ function levenshtein(a: string, b: string): number {
   return prev[b.length];
 }
 
-const SIMILARITY_THRESHOLD = 0.8;
+const similarity_threshold = 0.8;
 
 /**
  * Fuzzy filename match for archive collections. True when the two base names
@@ -233,19 +230,19 @@ export function namesRelated(a: string, b: string): boolean {
   if (sa === sb) return true;
   const dist = levenshtein(sa, sb);
   const maxLen = Math.max(sa.length, sb.length);
-  return 1 - dist / maxLen >= SIMILARITY_THRESHOLD;
+  return 1 - dist / maxLen >= similarity_threshold;
 }
 // Marker patterns to strip for multivolume stems, e.g. "x.part01.rar" -> "x".
-const MV_MARKERS = [/\.part\d+\.rar$/i, /\.7z\.\d{3}$/i, /\.r\d{2}$/i];
+const mv_markers = [/\.part\d+\.rar$/i, /\.7z\.\d{3}$/i, /\.r\d{2}$/i];
 
 /** Longest suffix of a base name that is a supported archive suffix (incl. multivolume). */
 function stemSuffixOf(base: string): number {
   const lower = base.toLowerCase();
-  for (const re of MV_MARKERS) {
+  for (const re of mv_markers) {
     const m = re.exec(lower);
     if (m) return base.length - m.index;
   }
-  for (const suffix of STEM_SUFFIXES) {
+  for (const suffix of stem_suffixes) {
     if (lower.endsWith(suffix)) return suffix.length;
   }
   return 0;
@@ -268,15 +265,15 @@ function sanitizeStem(s: string): string {
   return t;
 }
 
-const TINY_BYTES = 20 * 1024;
-const SMALL_BYTES = 100 * 1024;
+const tiny_bytes = 20 * 1024;
+const small_bytes = 100 * 1024;
 
 // Web development extensions commonly found in website dumps (HTTrack
 // exports, static site builds). Deliberately excludes generic media and
 // data formats (.png/.jpg/.json/.txt/.xml) to avoid misclassifying plain
 // file collections. A dump is classified by DISTINCT extensions found
 // anywhere in the archive (root and nested directories), not by file counts.
-const WEBSITE_EXTS = [
+const website_exts = [
   ".html",
   ".htm",
   ".xhtml",
@@ -299,9 +296,8 @@ const WEBSITE_EXTS = [
   ".woff2",
   ".eot",
 ];
-const WEBSITE_EXT_SET = new Set(WEBSITE_EXTS);
+const website_ext_set = new Set(website_exts);
 
-/** Normalize a relative path the same way for trash checks and SQL LIKE prefixes. */
 export function normalizeRel(p: string): string {
   return p
     .replace(/^\.\//, "")
@@ -312,7 +308,7 @@ export function normalizeRel(p: string): string {
 /**
  * True for paths that are safe to pass to rclone under `<root>/<rel>`:
  * non-empty, not absolute, no `.`/`..`/empty segments. Anything from a
- * remote listing must pass this before it reaches extract/trash/promote.
+ * remote listing must pass this before it reaches extract/promote.
  */
 export function isSafeRel(p: string): boolean {
   if (typeof p !== "string") return false;
@@ -326,95 +322,6 @@ export function isSafeRel(p: string): boolean {
     if (seg === "" || seg === "." || seg === "..") return false;
   }
   return true;
-}
-
-/** Where processed archives go: under the scan root, or at an rclone path of its own. */
-export type TrashDirSpec =
-  | { kind: "relative"; value: string }
-  | { kind: "absolute"; value: string };
-
-/** True for `/abs/local/path` or `remote:path/to` (remote name before the first slash, or bare `remote:`). */
-export function isAbsoluteRemotePath(raw: string): boolean {
-  const s = raw.trim();
-  if (s.startsWith("/")) return true;
-  const colon = s.indexOf(":");
-  if (colon === -1) return false;
-  const slash = s.indexOf("/");
-  return slash === -1 || colon < slash;
-}
-
-/** Validate a trash_dir setting: a safe relative path or an rclone remote path. */
-export function parseTrashDir(raw: string): TrashDirSpec | null {
-  const s = String(raw ?? "").trim();
-  if (!s || s.length > 4096 || s.includes("\0")) return null;
-  if (/[\\\x00-\x1f\x7f]/.test(s)) return null;
-  if (s.endsWith(":") && !/^[A-Za-z0-9_-]+:$/.test(s)) return null;
-  if (isAbsoluteRemotePath(s)) {
-    const value = s.replace(/\/+$/, "");
-    return value && value !== "/" ? { kind: "absolute", value } : null;
-  }
-  const t = normalizeRel(s);
-  if (!isSafeRel(t)) return null;
-  return { kind: "relative", value: t };
-}
-
-/** Full rclone path of the trash directory for a scan root. */
-export function trashDirFull(spec: TrashDirSpec, scanRoot: string): string {
-  const root = normalizeFull(scanRoot);
-  if (spec.kind === "absolute") return normalizeFull(spec.value);
-  return root ? `${root}/${spec.value}` : spec.value;
-}
-
-/** Normalize a full rclone path without losing its leading `/`. */
-function normalizeFull(p: string): string {
-  return p.trim().replace(/^\.\//, "").replace(/\/+$/, "");
-}
-
-/** Trash path relative to scan_root, or "" when it lives outside the root. */
-export function trashDirRel(spec: TrashDirSpec, scanRoot: string): string {
-  if (spec.kind === "relative") return normalizeRel(spec.value);
-  const root = normalizeFull(scanRoot);
-  const full = normalizeFull(spec.value);
-  if (!root || !full.startsWith(`${root}/`)) return "";
-  return full.slice(root.length + 1);
-}
-
-/** Full rclone path of one archive inside the trash directory. */
-export function trashArchivePath(
-  spec: TrashDirSpec,
-  rel: string,
-  scanRoot: string,
-): string {
-  if (!isSafeRel(rel)) {
-    throw new Error(`unsafe archive path refused: ${JSON.stringify(rel)}`);
-  }
-  return `${trashDirFull(spec, scanRoot)}/${rel}`;
-}
-
-/** Escape `\`, `%`, and `_` so `value` can be used inside a SQL LIKE pattern. */
-export function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (m) => `\\${m}`);
-}
-
-/**
- * True when a root-relative `rel` lives inside the trash dir. A trash dir
- * outside the scan root cannot appear in the listing, so it excludes nothing.
- */
-export function isTrashPath(
-  rel: string,
-  trashDir: TrashDirSpec,
-  scanRoot = "",
-): boolean {
-  const p = normalizeRel(rel);
-  if (!p) return false;
-  if (trashDir.kind === "absolute") {
-    const trash = trashDirRel(trashDir, scanRoot);
-    if (!trash) return false;
-    return p === trash || p.startsWith(`${trash}/`);
-  }
-  const trash = normalizeRel(trashDir.value);
-  if (!trash) return false;
-  return p === trash || p.startsWith(`${trash}/`);
 }
 
 export type SkipReason = "empty" | "torrent" | "website" | "tiny";
@@ -445,10 +352,10 @@ export function addArchiveEntry(
   const base = baseNameOf(path).toLowerCase();
   stats.total++;
   if (base.endsWith(".torrent")) stats.torrent++;
-  if (size < TINY_BYTES) stats.tiny++;
-  if (size < SMALL_BYTES) stats.small++;
+  if (size < tiny_bytes) stats.tiny++;
+  if (size < small_bytes) stats.small++;
   const ext = extOf(base);
-  if (WEBSITE_EXT_SET.has(ext)) stats.webExts.add(ext);
+  if (website_ext_set.has(ext)) stats.webExts.add(ext);
 }
 
 /**

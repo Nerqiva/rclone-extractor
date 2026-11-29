@@ -6,7 +6,7 @@
 type Cached = { fingerprint: string; html: string };
 
 const cache = new Map<string, Cached>();
-const MAX_ENTRIES = 8;
+const max_entries = 8;
 
 export async function cachedFragment(
   key: string,
@@ -18,7 +18,7 @@ export async function cachedFragment(
   if (hit && hit.fingerprint === current) return hit.html;
   const html = await build();
   cache.set(key, { fingerprint: current, html });
-  if (cache.size > MAX_ENTRIES) {
+  if (cache.size > max_entries) {
     const oldest = cache.keys().next().value;
     if (oldest) cache.delete(oldest);
   }

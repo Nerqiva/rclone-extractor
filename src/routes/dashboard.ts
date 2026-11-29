@@ -257,7 +257,7 @@ function jobCards(jobs: JobView[]): string {
   const renderCard = (job: JobView, withSkip: boolean): string => {
     const label = job.phase || stageLabel(job.status);
     const skip =
-      withSkip && job.status === "active" && job.phase !== "Moving to trash"
+      withSkip && job.status === "active" && job.phase !== "Moving to category"
         ? job.skipping
           ? `<button class="btn small ghost is-loading" type="button" disabled aria-busy="true" aria-label="Skipping ${esc(job.name)}"><span class="spinner" aria-hidden="true"></span>Skipping…</button>`
           : `<button class="btn small ghost" aria-label="Skip ${esc(job.name)}" hx-post="/run/skip" hx-vals='{"target":"archive","id":"${job.id}"}' hx-target="#dashboard-panel" hx-swap="morphdom" hx-sync="closest #dashboard-panel:replace">Skip archive</button>`
@@ -414,18 +414,18 @@ export async function progressPanel(): Promise<string> {
   </section>`;
 }
 
-const QUEUE_PAGE_SIZE = 20;
+const queue_page_size = 20;
 
 dashboard.get("/dashboard/queue", (c) => {
   const queued = [...engineState.jobs.values()]
     .filter((job) => job.status === "queued")
     .sort((a, b) => a.order - b.order);
-  const totalPages = Math.max(1, Math.ceil(queued.length / QUEUE_PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(queued.length / queue_page_size));
   const asked = Number(c.req.query("page") ?? "1");
   const page = Number.isFinite(asked)
     ? Math.min(totalPages, Math.max(1, Math.floor(asked)))
     : 1;
-  const rows = queued.slice((page - 1) * QUEUE_PAGE_SIZE, page * QUEUE_PAGE_SIZE);
+  const rows = queued.slice((page - 1) * queue_page_size, page * queue_page_size);
   const body =
     rows.length === 0
       ? `<p class="muted">No archives in the queue.</p>`

@@ -1,4 +1,4 @@
-import { MAX_RETRIES } from "./engine";
+import { max_retries } from "./engine";
 import { esc } from "./ui";
 
 // Small server-rendered pieces shared by every archive card. Keeping the
@@ -44,8 +44,8 @@ export function retryBadge(attempt: number, cooldownUntil: number, withTitle = f
   const retryNo = attempt - 1;
   const ordinal = ordinalOf(retryNo);
   const retry = withTitle
-    ? `<span class="retry-info" title="This command is on its ${ordinal} retry after ${MAX_RETRIES} max">retry ${retryNo}/${MAX_RETRIES}</span>`
-    : `<span class="retry-info">retry ${retryNo}/${MAX_RETRIES}</span>`;
+    ? `<span class="retry-info" title="This command is on its ${ordinal} retry after ${max_retries} max">retry ${retryNo}/${max_retries}</span>`
+    : `<span class="retry-info">retry ${retryNo}/${max_retries}</span>`;
   const cooling = cooldownUntil > now
     ? `<span class="cooldown-info">cooldown ${Math.ceil((cooldownUntil - now) / 1000)}s</span>`
     : "";

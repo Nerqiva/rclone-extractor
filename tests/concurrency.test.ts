@@ -94,6 +94,7 @@ beforeAll(async () => {
   const script = `#!/bin/sh
 echo "rclone $*" >> "${rcloneLog}"
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$2" in
     *Rclone-Extractor-tmp*) printf './big.bin;300000\\n' ;;
@@ -134,6 +135,7 @@ exit 0
   requestSkipArchive = eng.requestSkipArchive;
   engineState = eng.engineState;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
   // The failing-worker case tests isolation, not retry waits.

@@ -2,19 +2,14 @@ import { test, expect } from "bun:test";
 import {
   isSupported,
   stem,
-  isTrashPath,
   normalizeRel,
-  escapeLike,
   createArchiveStats,
   addArchiveEntry,
   classifyArchive,
   archiveFamily,
   namesRelated,
-  parseTrashDir,
-  trashArchivePath,
+  isSafeRel,
 } from "../src/archive";
-import { parseArchiveListLine, redactArgs } from "../src/rclone";
-import { isSafeRel } from "../src/archive";
 
 test("supported", () => {
   expect(isSupported("a.zip")).toBe(true);
@@ -27,49 +22,10 @@ test("paths", () => {
   expect(stem("dir/a.tar.gz")).toBe("a");
 });
 
-const TD = (value: string) => parseTrashDir(value)!;
-
-test("trash_dir accepts relative and rclone paths, rejects unsafe ones", () => {
-  expect(TD(".Trash")).toEqual({ kind: "relative", value: ".Trash" });
-  expect(TD("a/b/")).toEqual({ kind: "relative", value: "a/b" });
-  expect(TD("remote:trash")).toEqual({ kind: "absolute", value: "remote:trash" });
-  expect(TD("/mnt/trash")).toEqual({ kind: "absolute", value: "/mnt/trash" });
-  expect(parseTrashDir("")).toBeNull();
-  expect(TD("remote:")).toEqual({ kind: "absolute", value: "remote:" });
-  expect(parseTrashDir("a/../b")).toBeNull();
-  expect(parseTrashDir("a\\b")).toBeNull();
-});
-
-test("trashArchivePath builds the full rclone destination", () => {
-  expect(trashArchivePath(TD(".Trash"), "dir/a.zip", "remote:bucket")).toBe(
-    "remote:bucket/.Trash/dir/a.zip",
-  );
-  expect(trashArchivePath(TD("remote:/Trash"), "dir/a.zip", "remote:bucket")).toBe(
-    "remote:/Trash/dir/a.zip",
-  );
-  expect(trashArchivePath(TD("remote:"), "dir/a.zip", "remote:bucket")).toBe(
-    "remote:/dir/a.zip",
-  );
-});
-
-test("isTrashPath excludes only the top-level trash dir", () => {
-  expect(isTrashPath("trash/a.zip", TD("trash"))).toBe(true);
-  expect(isTrashPath("trash/nested/a.zip", TD("trash"))).toBe(true);
-  expect(isTrashPath("trash/a.zip", TD("trash/"))).toBe(true);
-  expect(isTrashPath("trashy/a.zip", TD("trash"))).toBe(false);
-  expect(isTrashPath("./trash/a.zip", TD("trash"))).toBe(true);
-  expect(isTrashPath("a/trash/b.zip", TD("trash"))).toBe(false);
-  expect(isTrashPath("archive/trash/b.zip", TD("archive/trash"))).toBe(true);
-  expect(isTrashPath("a.zip", { kind: "relative", value: "" })).toBe(false);
-  expect(isTrashPath("trash/a.zip", TD("remote:bucket/trash"), "remote:bucket")).toBe(true);
-  expect(isTrashPath("trash/a.zip", TD("other:trash"), "remote:bucket")).toBe(false);
-});
-
-test("normalizeRel trims prefixes/suffixes and escapeLike escapes LIKE metacharacters", () => {
+test("normalizeRel trims leading and trailing separators", () => {
   expect(normalizeRel("./a/b/")).toBe("a/b");
   expect(normalizeRel("/a/b/")).toBe("a/b");
   expect(normalizeRel("trash")).toBe("trash");
-  expect(escapeLike("100%_x\\y")).toBe("100\\%\\_x\\\\y");
 });
 
 function statsFor(entries: [string, number][]) {
@@ -180,14 +136,6 @@ test("classifyArchive: >=60% tiny files, with exact 20KB boundary", () => {
   expect(classifyArchive(boundary)).toBeNull();
 });
 
-test("parseArchiveListLine parses size+name, rejects dirs and plain names", () => {
-  expect(parseArchiveListLine("        5 ./file.txt")).toEqual({ path: "./file.txt", size: 5 });
-  expect(parseArchiveListLine("        0 ./dir/")).toBeNull();
-  expect(parseArchiveListLine("100 a b.txt")).toEqual({ path: "a b.txt", size: 100 });
-  expect(parseArchiveListLine("")).toBeNull();
-  expect(parseArchiveListLine("./plain-name.txt")).toBeNull();
-});
-
 test("classifyArchive: torrent takes precedence over tiny/website", () => {
   const stats = statsFor([
     ["a.torrent", 100],
@@ -206,17 +154,6 @@ test("isSafeRel rejects backslash traversal and control characters", () => {
   expect(isSafeRel("dir\nwith/newline.zip")).toBe(false);
   expect(isSafeRel("dir\rcarriage.zip")).toBe(false);
   expect(isSafeRel("dir/tab\there.zip")).toBe(false);
-});
-
-test("redactArgs redacts a sensitive value even when it starts with a dash", () => {
-  const redacted = redactArgs(["rclonex", "archive", "extract", "--archive-password", "-p4ssw0rd", "--size", "10"]);
-  expect(redacted.join(" ")).not.toContain("-p4ssw0rd");
-  expect(redacted).toContain("***");
-  expect(redacted).toContain("--size");
-  // inline form still redacted
-  expect(redactArgs(["--archive-password=hunter2"])[0]).toBe("--archive-password=***");
-  // non-sensitive flags pass through untouched
-  expect(redactArgs(["--config", "/app/rclone.conf"])[0]).toBe("--config");
 });
 
 test("archiveFamily normalizes aliases and rejects rclonex formats", () => {

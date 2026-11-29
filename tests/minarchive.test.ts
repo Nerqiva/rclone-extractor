@@ -31,6 +31,7 @@ beforeAll(async () => {
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   echo "./big.zip;5242880"
   echo "./edge.zip;1048576"
@@ -55,6 +56,7 @@ exit 0
   await db.initDb();
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   // 1 MB limit: small.zip (100 KB) is ignored, big.zip (5 MB) and
   // edge.zip (exactly 1 MB) are queued.

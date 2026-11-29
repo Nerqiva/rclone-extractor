@@ -7,12 +7,12 @@ import { layout, esc } from "../ui";
 
 export const auth = new Hono();
 
-const COOKIE = "sess";
-const LOGIN_COOKIE = "login_csrf";
-const SESSION_MAX_AGE_SEC = 7 * 24 * 3600; // 7 days
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
-const MAX_TRACKED_IPS = 10_000;
+const cookie = "sess";
+const login_cookie = "login_csrf";
+const session_max_age_sec = 7 * 24 * 3600; // 7 days
+const max_failed_attempts = 5;
+const lockout_window_ms = 10 * 60 * 1000; // 10 minutes
+const max_tracked_ips = 10_000;
 
 function sha256Hex(data: string): string {
   return createHash("sha256").update(data).digest("hex");
@@ -38,7 +38,7 @@ export function csrfTokenFor(sessionCookie: string): string {
 }
 
 export function csrfFor(c: any): string | null {
-  const sess = getCookie(c, COOKIE);
+  const sess = getCookie(c, cookie);
   return sess ? csrfTokenFor(sess) : null;
 }
 
@@ -51,7 +51,7 @@ function newSessionId(): string {
 export async function createSession(): Promise<string> {
   const id = newSessionId();
   const now = new Date();
-  const expires = new Date(now.getTime() + SESSION_MAX_AGE_SEC * 1000);
+  const expires = new Date(now.getTime() + session_max_age_sec * 1000);
   // Store the hash, never the raw id: a DB leak must not hand out sessions.
   await store.run("INSERT INTO sessions(id, expires_at) VALUES(?, ?)", [
     sha256Hex(id),
@@ -86,7 +86,7 @@ export async function verifySession(value: string | undefined): Promise<string |
   // sessions still expire on schedule.
   const remainingMs = Date.parse(row.expires_at) - Date.now();
   if (Number.isFinite(remainingMs) && remainingMs < 24 * 3600 * 1000) {
-    const extended = new Date(Date.now() + SESSION_MAX_AGE_SEC * 1000).toISOString();
+    const extended = new Date(Date.now() + session_max_age_sec * 1000).toISOString();
     await store
       .run("UPDATE sessions SET expires_at = ? WHERE id = ?", [extended, sha256Hex(id)])
       .catch(() => {});
@@ -111,13 +111,13 @@ const failedAttempts = new Map<string, { count: number; windowStart: number }>()
 // randomize X-Forwarded-For and defeat the per-IP throttle: once the whole
 // process sees enough failures in the window, EVERY login attempt pays a
 // fixed delay. Bounded and per-process. Restarting resets it.
-const GLOBAL_FAILURE_LIMIT = 20;
-const GLOBAL_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
-const GLOBAL_DELAY_MS = 400;
+const global_failure_limit = 20;
+const global_window_ms = 10 * 60 * 1000; // 10 minutes
+const global_delay_ms = 400;
 const globalFailures: number[] = [];
 
 function pruneGlobalFailures(now: number): void {
-  while (globalFailures.length > 0 && globalFailures[0] < now - GLOBAL_WINDOW_MS) {
+  while (globalFailures.length > 0 && globalFailures[0] < now - global_window_ms) {
     globalFailures.shift();
   }
 }
@@ -130,7 +130,7 @@ function recordGlobalFailure(): void {
 
 function globalThrottleTripped(): boolean {
   pruneGlobalFailures(Date.now());
-  return globalFailures.length >= GLOBAL_FAILURE_LIMIT;
+  return globalFailures.length >= global_failure_limit;
 }
 
 function clientIp(c: Context): string {
@@ -146,18 +146,18 @@ function clientIp(c: Context): string {
 function isLockedOut(ip: string): boolean {
   const entry = failedAttempts.get(ip);
   if (!entry) return false;
-  if (Date.now() - entry.windowStart > LOCKOUT_WINDOW_MS) {
+  if (Date.now() - entry.windowStart > lockout_window_ms) {
     failedAttempts.delete(ip);
     return false;
   }
-  return entry.count >= MAX_FAILED_ATTEMPTS;
+  return entry.count >= max_failed_attempts;
 }
 
 function recordFailure(ip: string): void {
   const now = Date.now();
   const entry = failedAttempts.get(ip);
-  if (!entry || now - entry.windowStart > LOCKOUT_WINDOW_MS) {
-    if (!entry && failedAttempts.size >= MAX_TRACKED_IPS) {
+  if (!entry || now - entry.windowStart > lockout_window_ms) {
+    if (!entry && failedAttempts.size >= max_tracked_ips) {
       const oldest = failedAttempts.keys().next().value;
       if (oldest !== undefined) failedAttempts.delete(oldest);
     }
@@ -197,7 +197,7 @@ function loginResponse(
   headers?: Record<string, string>,
 ): Response {
   const nonce = newSessionId();
-  setCookie(c, LOGIN_COOKIE, nonce, {
+  setCookie(c, login_cookie, nonce, {
     httpOnly: true,
     secure: COOKIE_SECURE,
     sameSite: "Lax",
@@ -214,34 +214,34 @@ auth.post("/login", async (c) => {
   if (globalThrottleTripped()) {
     // Hold every attempt. Including ones that look like a real user. So
     // distributed guessing cannot proceed faster than the delay allows.
-    await new Promise((resolve) => setTimeout(resolve, GLOBAL_DELAY_MS));
+    await new Promise((resolve) => setTimeout(resolve, global_delay_ms));
   }
   if (isLockedOut(ip)) {
     console.warn(`login rate limit exceeded for ${ip}`);
     recordGlobalFailure();
     return loginResponse(c, "Too many failed attempts. Try again later.", 429, {
-      "Retry-After": String(Math.ceil(LOCKOUT_WINDOW_MS / 1000)),
+      "Retry-After": String(Math.ceil(lockout_window_ms / 1000)),
     });
   }
   const form = await c.req.formData();
   const suppliedNonce = String(form.get("_csrf") ?? "");
-  const cookieNonce = getCookie(c, LOGIN_COOKIE) ?? "";
+  const cookieNonce = getCookie(c, login_cookie) ?? "";
   if (!cookieNonce || !suppliedNonce || !safeEqual(suppliedNonce, cookieNonce)) {
     return loginResponse(c, "Session expired; try again.", 403);
   }
-  deleteCookie(c, LOGIN_COOKIE, { path: "/login" });
+  deleteCookie(c, login_cookie, { path: "/login" });
   const supplied = String(form.get("password") ?? "");
   if (APP_PASSWORD && supplied && safeEqual(supplied, APP_PASSWORD)) {
     clearFailures(ip);
     await store.run("DELETE FROM sessions WHERE expires_at <= ?", [
       new Date().toISOString(),
     ]).catch(() => {});
-    setCookie(c, COOKIE, await createSession(), {
+    setCookie(c, cookie, await createSession(), {
       httpOnly: true,
       secure: COOKIE_SECURE,
       sameSite: "Lax",
       path: "/",
-      maxAge: SESSION_MAX_AGE_SEC,
+      maxAge: session_max_age_sec,
     });
     return c.redirect("/");
   }
@@ -252,8 +252,8 @@ auth.post("/login", async (c) => {
 });
 
 auth.post("/logout", async (c) => {
-  await revokeSession(getCookie(c, COOKIE));
-  deleteCookie(c, COOKIE, { path: "/" });
+  await revokeSession(getCookie(c, cookie));
+  deleteCookie(c, cookie, { path: "/" });
   return c.redirect("/login");
 });
 
@@ -266,7 +266,7 @@ export async function authMiddleware(
     return next();
   }
   if (!APP_PASSWORD) return next();
-  if (await verifySession(getCookie(c, COOKIE))) return next();
+  if (await verifySession(getCookie(c, cookie))) return next();
   const accept = c.req.header("accept") ?? "";
   const isHtmx = c.req.header("hx-request") === "true";
   const wantsJson = accept.includes("application/json") || isHtmx;
@@ -276,16 +276,16 @@ export async function authMiddleware(
   return c.redirect("/login");
 }
 
-const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const mutating = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export async function csrfMiddleware(
   c: any,
   next: () => Promise<void>,
 ): Promise<void | Response> {
-  if (!MUTATING.has(c.req.method) || !APP_PASSWORD) return next();
+  if (!mutating.has(c.req.method) || !APP_PASSWORD) return next();
   const path = new URL(c.req.url).pathname;
   if (path === "/login") return next();
-  const sess = getCookie(c, COOKIE);
+  const sess = getCookie(c, cookie);
   if (!sess) {
     return new Response("Forbidden", { status: 403 });
   }

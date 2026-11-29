@@ -69,6 +69,7 @@ beforeAll(async () => {
 
   const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 echo "$*" >> "${callsPath}"
 if [ "$1" = "lsf" ]; then
   case "$*" in
@@ -95,6 +96,7 @@ exit 0
   db = await import("../src/db");
   await db.initDb();
   await db.setSetting("scan_root", scanRoot);
+  await db.setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await db.setSetting("min_archive_size", "0");
   await db.setSetting("max_archive_size", "0");
   engine = await import("../src/engine");
@@ -127,7 +129,7 @@ test("one queue row per set with all companion volumes attached", async () => {
   for (const row of rows) expect(row.status).toBe("done");
 });
 
-test("every volume of a set is moved to the trash", () => {
+test("every volume of a set is moved to its category", () => {
   const log = calls();
   for (const rel of [
     "set.part1.rar",
@@ -139,10 +141,9 @@ test("every volume of a set is moved to the trash", () => {
     "single.zip",
   ]) {
     expect(log).toContain(
-      `moveto ${scanRoot}/${rel} ${scanRoot}/.Trash/${rel}`,
+      `moveto ${scanRoot}/${rel} /rclone-extractor-app/complete_extraction/${rel}`,
     );
   }
-  // Extraction still receives only the first volume of each set.
   const extractLines = log.split("\n").filter((l) => l.startsWith("archive extract "));
   expect(extractLines.some((l) => l.includes("set.part2.rar"))).toBe(false);
 });

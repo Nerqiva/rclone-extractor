@@ -43,7 +43,7 @@ exit 0
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
   await setSetting("remote_flags", "");
-  await setSetting("trash_dir", "trash");
+  await setSetting("rclone_extractor_app_dir", join(base, "app"));
 
   const eng = await import("../src/engine");
   engineState = eng.engineState;

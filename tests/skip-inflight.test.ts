@@ -48,6 +48,7 @@ beforeAll(async () => {
     `#!/bin/sh
 echo "rclone $*" >> "${rcloneLog}"
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$*" in
     *Rclone-Extractor-tmp*) cat "${markDir}/list_out"; exit 0 ;;
@@ -78,6 +79,7 @@ exit 0
   setSetting = db.setSetting;
   await db.initDb();
   await setSetting("scan_root", join(base, "scan"));
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");

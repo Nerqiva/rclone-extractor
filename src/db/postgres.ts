@@ -1,9 +1,9 @@
 import { SQL } from "bun";
 import {
-  PG_SCHEMA,
+  pg_schema,
   splitSchemaStatements,
   isTolerantSchemaStatement,
-  CRITICAL_TABLES,
+  critical_tables,
   schemaStmtPreview,
   toPgPlaceholders,
   toPgInsert,
@@ -47,11 +47,11 @@ export class PostgresStore implements Store {
 
   async init(): Promise<void> {
     if (this.isTx) throw new Error("init() is not available inside a transaction");
-    // PG_SCHEMA must not contain semicolons inside string literals.
+    // pg_schema must not contain semicolons inside string literals.
     // Index statements are best-effort: a partially migrated database must
     // not crash the process (42703: column does not exist). Table statements
     // stay strict. A missing table is fatal and reported clearly.
-    for (const stmt of splitSchemaStatements(PG_SCHEMA)) {
+    for (const stmt of splitSchemaStatements(pg_schema)) {
       try {
         await this.sql.unsafe(stmt);
       } catch (e) {
@@ -68,7 +68,7 @@ export class PostgresStore implements Store {
   }
 
   private async assertCriticalTables(): Promise<void> {
-    for (const table of CRITICAL_TABLES) {
+    for (const table of critical_tables) {
       try {
         await this.sql.unsafe(`SELECT 1 FROM ${table} LIMIT 1`);
       } catch (e) {

@@ -10,8 +10,8 @@ delete process.env.DATABASE_URL;
 let store: typeof import("../src/db").store;
 let readAll: typeof import("../src/log").readAll;
 let readAllExport: typeof import("../src/log").readAllExport;
-let LOG_EXPORT_LIMIT: number;
-let LOG_FRAGMENT_LIMIT: number;
+let log_export_limit: number;
+let log_fragment_limit: number;
 let api: Hono;
 let dataApp: Hono;
 const runId = 771001;
@@ -24,9 +24,9 @@ beforeAll(async () => {
   const log = await import("../src/log");
   readAll = log.readAll;
   readAllExport = log.readAllExport;
-  LOG_EXPORT_LIMIT = log.LOG_EXPORT_LIMIT;
-  LOG_FRAGMENT_LIMIT = log.LOG_FRAGMENT_LIMIT;
-  total = LOG_EXPORT_LIMIT + 3;
+  log_export_limit = log.log_export_limit;
+  log_fragment_limit = log.log_fragment_limit;
+  total = log_export_limit + 3;
 
   const ts = new Date().toISOString();
   await store.run("INSERT INTO runs(id, started_at, total) VALUES(?, ?, 0)", [runId, ts]);
@@ -37,7 +37,7 @@ beforeAll(async () => {
         [runId, ts, `line-${i}`],
       );
     }
-    for (let i = 0; i < LOG_FRAGMENT_LIMIT + 10; i++) {
+    for (let i = 0; i < log_fragment_limit + 10; i++) {
       await tx.run(
         "INSERT INTO log_lines(scope, ref_id, kind, ts, level, line) VALUES('archive', 771002, 'extract', ?, NULL, ?)",
         [ts, `arch-${i}`],
@@ -56,7 +56,7 @@ beforeAll(async () => {
 test("readAllExport keeps the newest lines and reports truncation", async () => {
   const result = await readAllExport({ scope: "run", refId: runId, kind: "main" });
   expect(result.truncated).toBe(true);
-  expect(result.lines.length).toBe(LOG_EXPORT_LIMIT);
+  expect(result.lines.length).toBe(log_export_limit);
   expect(result.lines[0]).toContain("line-3");
   expect(result.lines[result.lines.length - 1]).toContain(`line-${total - 1}`);
   expect(result.lines.some((l) => l.endsWith("line-0"))).toBe(false);
@@ -65,7 +65,7 @@ test("readAllExport keeps the newest lines and reports truncation", async () => 
 test("readAll still returns a plain array with the same newest-first window", async () => {
   const lines = await readAll({ scope: "run", refId: runId, kind: "main" });
   expect(Array.isArray(lines)).toBe(true);
-  expect(lines.length).toBe(LOG_EXPORT_LIMIT);
+  expect(lines.length).toBe(log_export_limit);
   expect(lines[0]).toContain("line-3");
 });
 
@@ -113,7 +113,7 @@ test("the backup export caps log_lines and flags the truncation", async () => {
     "SELECT line FROM log_lines ORDER BY id DESC LIMIT 1",
   );
   expect(backup.log_lines_truncated).toBe(true);
-  expect(backup.log_lines.length).toBe(LOG_EXPORT_LIMIT);
+  expect(backup.log_lines.length).toBe(log_export_limit);
   expect(newest).not.toBeNull();
   expect(backup.log_lines[backup.log_lines.length - 1].line).toBe(newest!.line);
   expect(backup.log_lines.some((l) => l.line.endsWith("line-0"))).toBe(false);
@@ -124,6 +124,6 @@ test("the archive fragment stays bounded even with a larger requested limit", as
   expect(res.status).toBe(200);
   const html = await res.text();
   const entries = html.match(/class="log-entry/g) ?? [];
-  expect(entries.length).toBe(LOG_FRAGMENT_LIMIT);
+  expect(entries.length).toBe(log_fragment_limit);
   expect(html).toContain("download the full log");
 });

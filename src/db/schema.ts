@@ -1,4 +1,4 @@
-export const SQLITE_SCHEMA = `
+export const sqlite_schema = `
 CREATE TABLE IF NOT EXISTS settings(
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -13,7 +13,14 @@ CREATE TABLE IF NOT EXISTS archives(
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   last_run_id INTEGER,
-  parts TEXT NOT NULL DEFAULT '[]'
+  parts TEXT NOT NULL DEFAULT '[]',
+  review_state TEXT NOT NULL DEFAULT '',
+  review_decision TEXT,
+  review_decided_at TEXT,
+  files_total INTEGER NOT NULL DEFAULT 0,
+  files_extracted INTEGER NOT NULL DEFAULT 0,
+  files_failed INTEGER NOT NULL DEFAULT 0,
+  review_data_path TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS scan_listing(
@@ -37,7 +44,7 @@ CREATE TABLE IF NOT EXISTS runs(
   last_archive TEXT,
   last_command TEXT,
   last_touch_at TEXT,
-  trash_dir TEXT
+  rclone_extractor_app_dir TEXT
 );
 
 CREATE TABLE IF NOT EXISTS log_lines(
@@ -69,7 +76,7 @@ CREATE INDEX IF NOT EXISTS idx_archives_last_run ON archives(last_run_id);
 CREATE INDEX IF NOT EXISTS idx_archives_status ON archives(status);
 `;
 
-export const PG_SCHEMA = `
+export const pg_schema = `
 CREATE TABLE IF NOT EXISTS settings(
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -84,7 +91,14 @@ CREATE TABLE IF NOT EXISTS archives(
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   last_run_id BIGINT,
-  parts TEXT NOT NULL DEFAULT '[]'
+  parts TEXT NOT NULL DEFAULT '[]',
+  review_state TEXT NOT NULL DEFAULT '',
+  review_decision TEXT,
+  review_decided_at TEXT,
+  files_total INTEGER NOT NULL DEFAULT 0,
+  files_extracted INTEGER NOT NULL DEFAULT 0,
+  files_failed INTEGER NOT NULL DEFAULT 0,
+  review_data_path TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS scan_listing(
@@ -108,7 +122,7 @@ CREATE TABLE IF NOT EXISTS runs(
   last_archive TEXT,
   last_command TEXT,
   last_touch_at TEXT,
-  trash_dir TEXT
+  rclone_extractor_app_dir TEXT
 );
 
 CREATE TABLE IF NOT EXISTS log_lines(
@@ -140,10 +154,6 @@ CREATE INDEX IF NOT EXISTS idx_archives_last_run ON archives(last_run_id);
 CREATE INDEX IF NOT EXISTS idx_archives_status ON archives(status);
 `;
 
-/**
- * Split a schema script into individual statements. The bundled schemas
- * contain no semicolons inside string literals, so a plain split is safe.
- */
 export function splitSchemaStatements(sql: string): string[] {
   return sql
     .split(";")
@@ -151,17 +161,11 @@ export function splitSchemaStatements(sql: string): string[] {
     .filter((s) => s.length > 0);
 }
 
-/**
- * True for statements that are safe to skip when they fail on a database
- * whose schema has drifted (e.g. an index over a column dropped by an
- * earlier migration). Tables are never treated as optional.
- */
 export function isTolerantSchemaStatement(stmt: string): boolean {
   return /^\s*CREATE\s+(UNIQUE\s+)?INDEX/i.test(stmt);
 }
 
-/** Critical tables the app cannot boot without; verified after schema install. */
-export const CRITICAL_TABLES = [
+export const critical_tables = [
   "settings",
   "archives",
   "runs",
@@ -169,19 +173,11 @@ export const CRITICAL_TABLES = [
   "sessions",
 ] as const;
 
-/** One-line preview of a schema statement for log messages. */
 export function schemaStmtPreview(stmt: string): string {
   const oneLine = stmt.replace(/\s+/g, " ").trim();
   return oneLine.length > 100 ? `${oneLine.slice(0, 100)}…` : oneLine;
 }
 
-/**
- * Convert a `?`-placeholder statement into a Postgres `$n`-placeholder one.
- * Applies only the divergent patterns the app uses (see PG_SCHEMA and the
- * INSERT OR IGNORE / INSERT OR REPLACE rewrites below).
- * String literals may legitimately contain '?'; placeholders inside quotes
- * are not placeholders, so scan and only rewrite outside of them.
- */
 export function toPgPlaceholders(sql: string): string {
   let n = 0;
   let out = "";
@@ -191,8 +187,6 @@ export function toPgPlaceholders(sql: string): string {
     if (quote) {
       out += ch;
       if (ch === quote) {
-        // SQL escapes a quote by doubling it ('' or ""); consume it as part
-        // of the literal, never as a terminator.
         if (sql[i + 1] === quote) {
           out += sql[++i];
         } else {
@@ -231,12 +225,10 @@ export function toPgInsert(sql: string): string {
       return `${body} ON CONFLICT(key) DO UPDATE SET value=excluded.value`;
     }
     if (table === "archives") {
-      // archives' UNIQUE column is `path` (the id carries no dedup value for
-      // conflicting uploads). Keep the original created_at on re-import.
-      return `${body} ON CONFLICT(path) DO UPDATE SET size=excluded.size, status=excluded.status, error_kind=excluded.error_kind, updated_at=excluded.updated_at`;
+      return `${body} ON CONFLICT(path) DO UPDATE SET size=excluded.size, status=excluded.status, error_kind=excluded.error_kind, updated_at=excluded.updated_at, review_state=excluded.review_state, review_decision=excluded.review_decision, review_decided_at=excluded.review_decided_at, files_total=excluded.files_total, files_extracted=excluded.files_extracted, files_failed=excluded.files_failed, review_data_path=excluded.review_data_path`;
     }
     if (table === "runs") {
-      return `${body} ON CONFLICT(id) DO UPDATE SET started_at=excluded.started_at, finished_at=excluded.finished_at, total=excluded.total, done=excluded.done, failed=excluded.failed, skipped=excluded.skipped, interrupted=excluded.interrupted, interrupted_reason=excluded.interrupted_reason, outcome=excluded.outcome, error_kind=excluded.error_kind, last_archive=excluded.last_archive, last_command=excluded.last_command`;
+      return `${body} ON CONFLICT(id) DO UPDATE SET started_at=excluded.started_at, finished_at=excluded.finished_at, total=excluded.total, done=excluded.done, failed=excluded.failed, skipped=excluded.skipped, interrupted=excluded.interrupted, interrupted_reason=excluded.interrupted_reason, outcome=excluded.outcome, error_kind=excluded.error_kind, last_archive=excluded.last_archive, last_command=excluded.last_command, rclone_extractor_app_dir=excluded.rclone_extractor_app_dir`;
     }
     return `${body} ON CONFLICT DO NOTHING`;
   }

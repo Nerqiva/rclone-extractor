@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { parseTrashDir } from "../src/archive";
+import { parseAppDir } from "../src/appdir";
 
 /**
  * Per-subcommand extra flags. Every assertion drives a real stub binary and
@@ -129,6 +129,7 @@ exit 0
   db = await import("../src/db");
   await db.initDb();
   await db.setSetting("scan_root", scanRoot);
+  await db.setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await db.setSetting("min_archive_size", "0");
   await db.setSetting("max_archive_size", "0");
   await db.store.run(
@@ -160,22 +161,45 @@ async function setAllMarkers(skip: string[] = []): Promise<void> {
   }
 }
 
+test("redactArgs redacts sensitive values even when they start with a dash", async () => {
+  const { redactArgs } = await import("../src/rclone");
+  const redacted = redactArgs([
+    "rclonex",
+    "archive",
+    "extract",
+    "--archive-password",
+    "-p4ssw0rd",
+    "--size",
+    "10",
+  ]);
+  expect(redacted.join(" ")).not.toContain("-p4ssw0rd");
+  expect(redacted).toContain("***");
+  expect(redacted).toContain("--size");
+  expect(redactArgs(["--archive-password=hunter2"])[0]).toBe("--archive-password=***");
+  expect(redactArgs(["--config", "/app/rclone.conf"])[0]).toBe("--config");
+});
+
 test("each rclone command receives only its own extra flags", async () => {
   await setAllMarkers();
   const rc = await Rclone.fromSettings();
-  await rc.listPath("root", () => {});
-  await rc.listTopDirs("root");
+  await rc.listPath(scanRoot, () => {});
+  await rc.listTopDirs(scanRoot);
   await rc.archiveList("seeded.zip", ref, () => {});
-  await rc.promote("seeded.zip", "tmp", ref, null);
-  await rc.trash(["seeded.zip"], parseTrashDir(".Trash")!, ref);
+  await rc.promote("seeded.zip", `${scanRoot}/tmp`, ref, null);
+  await rc.moveToCategory(
+    ["seeded.zip"],
+    parseAppDir(`${scanRoot}/app`)!,
+    "complete_extraction",
+    ref,
+  );
   await rc.moveToRel("seeded.zip", ".Trash/seeded.zip", ref);
   const cat = await rc.openCat("seeded.zip");
   await new Response(cat.stdout).text();
   await cat.exited;
   await rc.existsPath("seeded.zip");
   await rc.statFile("seeded.zip");
-  await rc.purge("tmp");
-  await rc.cleanup("tmp", ref);
+  await rc.purge(`${scanRoot}/tmp`);
+  await rc.cleanup(`${scanRoot}/tmp`, ref);
   await rc.run(["version"]);
 
   const expectFor: Array<[string, string]> = [
@@ -202,12 +226,17 @@ test("each rclone command receives only its own extra flags", async () => {
   for (const marker of Object.values(MARK)) expect(version).not.toContain(marker);
 }, 15_000);
 
-test("trash and full-path probes use the absolute trash destination", async () => {
+test("category moves and full-path probes use the app dir destination", async () => {
   const rc = await Rclone.fromSettings();
-  await rc.trash(["seeded.zip"], parseTrashDir("other:archive-trash")!, ref);
+  await rc.moveToCategory(
+    ["seeded.zip"],
+    parseAppDir("other:archive-trash")!,
+    "complete_extraction",
+    ref,
+  );
   const move = oneCall(rcloneLog, " moveto ");
   expect(move).toContain(`${scanRoot}/seeded.zip`);
-  expect(move).toContain("other:archive-trash/seeded.zip");
+  expect(move).toContain("other:archive-trash/complete_extraction/seeded.zip");
 
   await rc.existsFullPath("other:archive-trash/seeded.zip");
   expect(oneCall(rcloneLog, " lsl ")).toContain("other:archive-trash/seeded.zip");
@@ -219,7 +248,12 @@ test("moveto never inherits flags from another group or the legacy key", async (
   await setAllMarkers(["moveto_extra_flags"]);
   await db.setSetting("remote_flags", "--fast-list LEGACY-LEAK");
   const rc = await Rclone.fromSettings();
-  await rc.trash(["seeded.zip"], parseTrashDir(".Trash")!, ref);
+  await rc.moveToCategory(
+    ["seeded.zip"],
+    parseAppDir(`${scanRoot}/app`)!,
+    "complete_extraction",
+    ref,
+  );
   await rc.moveToRel("seeded.zip", ".Trash/seeded.zip", ref);
   const moves = calls(rcloneLog).filter((l) => l.includes(" moveto "));
   expect(moves.length).toBe(2);
@@ -232,7 +266,7 @@ test("moveto never inherits flags from another group or the legacy key", async (
 test("rclonex extract uses only its own field plus code-controlled flags", async () => {
   await setAllMarkers();
   const rx = await Rclone.fromSettings(undefined, { rclonex: true });
-  await rx.extract("seeded.zip", "tmp", ref, undefined, [
+  await rx.extract("seeded.zip", `${scanRoot}/tmp`, ref, undefined, [
     "--archive-password",
     "hunter2",
   ]);
@@ -268,7 +302,7 @@ test("config save keeps --config out of the stored flags", async () => {
   expect(await res.text()).toContain("Saved.");
   resetLogs();
   const rc = await Rclone.fromSettings();
-  await rc.promote("seeded.zip", "tmp", ref, null);
+  await rc.promote("seeded.zip", `${scanRoot}/tmp`, ref, null);
   const line = oneCall(rcloneLog, " move ");
   expect(line).not.toContain("/tmp/evil.conf");
   expect(line).toContain("--config"); // the app's own working copy

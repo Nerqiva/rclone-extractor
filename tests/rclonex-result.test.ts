@@ -66,6 +66,10 @@ const stubScript = (label: string, log: string) => `#!/bin/sh
 M="${markDir}"
 echo "${label} $*" >> "${log}"
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then
+  if [ -f "$M/lsl_missing" ]; then exit 3; fi
+  echo "present"; exit 0
+fi
 if [ "$1" = "lsf" ]; then
   cat "$M/scan_out" 2>/dev/null
   exit 0
@@ -110,6 +114,7 @@ beforeAll(async () => {
   setSetting = d.setSetting;
   await d.initDb();
   await setSetting("scan_root", join(base, "scan"));
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
@@ -119,7 +124,7 @@ beforeEach(async () => {
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM archives");
   await store.run("DELETE FROM runs");
-  for (const name of ["extract_out", "extract_err", "extract_code"]) rmMark(name);
+  for (const name of ["extract_out", "extract_err", "extract_code", "lsl_missing"]) rmMark(name);
   writeMark("scan_out", "./one.rar;100000\n");
   writeMark("list_out", "40000 ./big.bin\n");
   resetLogs();
@@ -135,7 +140,22 @@ test("an extracted result line adds a run diagnostic and keeps the raw line in t
   writeMark("extract_out", `${raw}\n`);
   await runEngine();
 
-  expect(await archiveState("one.rar")).toEqual({ status: "done", errorKind: null });
+  expect(await archiveState("one.rar")).toEqual({
+    status: "awaiting_review",
+    errorKind: null,
+  });
+  const row = await store.get1<{
+    review_state: string;
+    files_total: number;
+    files_extracted: number;
+    files_failed: number;
+    review_data_path: string;
+  }>(
+    "SELECT review_state, files_total, files_extracted, files_failed, review_data_path FROM archives WHERE path='one.rar'",
+  );
+  expect(row?.review_state).toBe("awaiting_review");
+  expect([row?.files_total, row?.files_extracted, row?.files_failed]).toEqual([1, 3, 0]);
+  expect(row?.review_data_path).toContain("/awaiting_review/");
   expect(await runLines("main")).toContain("extracted 3 files: one.rar");
   expect(await archiveRawLines("one.rar")).toContain(raw);
 });
@@ -146,7 +166,9 @@ test("a stopped result line is appended to the extract failure diagnostic", asyn
   await runEngine();
 
   expect(await archiveState("one.rar")).toEqual({ status: "failed", errorKind: "extract" });
-  expect(await runLines("errors")).toContain("extract failed: one.rar [stopped after 2 files]");
+  const errors = (await runLines("errors")).join("\n");
+  expect(errors).toContain("extract: one.rar");
+  expect(errors).toContain("stopped after 2 files");
   expect(await archiveRawLines("one.rar")).toContain("Extraction stopped after 2 files");
 });
 
@@ -156,7 +178,10 @@ test("a would-extract result line on a dry run reports the same run diagnostic",
   writeMark("extract_out", `${raw}\n`);
   await runEngine();
 
-  expect(await archiveState("one.rar")).toEqual({ status: "done", errorKind: null });
+  expect(await archiveState("one.rar")).toEqual({
+    status: "awaiting_review",
+    errorKind: null,
+  });
   expect(await runLines("main")).toContain("extracted 3 files: one.rar");
   expect(await archiveRawLines("one.rar")).toContain(raw);
   expect(readLog(rclonexLog)).toContain("--dry-run");
@@ -185,4 +210,107 @@ test("an older binary with no result lines still succeeds", async () => {
   expect(await archiveState("one.rar")).toEqual({ status: "done", errorKind: null });
   const main = await runLines("main");
   expect(main.some((l) => /^extracted \d+ files:/.test(l))).toBe(false);
+});
+
+test("parseArchiveListLine parses size and name, rejects directories and plain names", async () => {
+  const { parseArchiveListLine } = await import("../src/rclone");
+  expect(parseArchiveListLine("        5 ./file.txt")).toEqual({
+    path: "./file.txt",
+    size: 5,
+  });
+  expect(parseArchiveListLine("        0 ./dir/")).toBeNull();
+  expect(parseArchiveListLine("100 a b.txt")).toEqual({ path: "a b.txt", size: 100 });
+  expect(parseArchiveListLine("")).toBeNull();
+  expect(parseArchiveListLine("./plain-name.txt")).toBeNull();
+});
+
+test("exactly five percent failed still awaits review; above it auto-fails as corrupted", async () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `10 ./f${i}.bin`).join("\n");
+  writeMark("list_out", `${lines}\n`);
+  writeMark("extract_out", "Extracted 95 files\n");
+  await runEngine();
+  expect(await archiveState("one.rar")).toEqual({
+    status: "awaiting_review",
+    errorKind: null,
+  });
+  const row = await store.get1<{ files_failed: number }>(
+    "SELECT files_failed FROM archives WHERE path='one.rar'",
+  );
+  expect(row?.files_failed).toBe(5);
+
+  await store.run("DELETE FROM archives");
+  writeMark("extract_out", "Extracted 94 files\n");
+  await runEngine();
+  expect(await archiveState("one.rar")).toEqual({
+    status: "failed",
+    errorKind: "corrupted",
+  });
+  expect(readLog(rcloneLog)).toContain(
+    "/rclone-extractor-app/failed_archives/corrupted_archives/one.rar",
+  );
+});
+
+test("an awaiting-review archive does not hold back the next archive", async () => {
+  writeMark("scan_out", "./one.rar;100000\n./two.rar;100000\n");
+  writeMark("extract_out", "Extracted 1 files\n");
+  await runEngine();
+  const rows = await store.query<{ path: string; status: string }>(
+    "SELECT path, status FROM archives ORDER BY path",
+  );
+  expect(rows.map((r) => [r.path, r.status])).toEqual([
+    ["one.rar", "awaiting_review"],
+    ["two.rar", "awaiting_review"],
+  ]);
+});
+
+test("a missing source during a category move is recorded as source_missing", async () => {
+  writeMark("lsl_missing", "1");
+  await runEngine();
+  expect(await archiveState("one.rar")).toEqual({
+    status: "failed",
+    errorKind: "source_missing",
+  });
+  expect(readLog(rcloneLog)).not.toContain("moveto ");
+});
+
+test("an accept decision is applied before new work with no run active", async () => {
+  writeMark("extract_out", "Extracted 1 files\n");
+  await runEngine();
+  const row = await store.get1<{ id: number }>(
+    "SELECT id FROM archives WHERE path='one.rar'",
+  );
+  const { requestReviewDecision } = await import("../src/db");
+  const { applyPendingReviewDecisions } = await import("../src/engine");
+  expect(await requestReviewDecision(Number(row!.id), "accept")).toBe(true);
+  expect(await applyPendingReviewDecisions()).toBe(1);
+  expect(await archiveState("one.rar")).toEqual({ status: "done", errorKind: null });
+  const review = await store.get1<{ review_state: string }>(
+    "SELECT review_state FROM archives WHERE id=?",
+    [row!.id],
+  );
+  expect(review?.review_state).toBe("applied");
+  expect(readLog(rcloneLog)).toContain(
+    "/rclone-extractor-app/partial_extraction/one.rar",
+  );
+  expect(await applyPendingReviewDecisions()).toBe(0);
+});
+
+test("a reject decision purges review data and fails the archive", async () => {
+  writeMark("extract_out", "Extracted 1 files\n");
+  await runEngine();
+  const row = await store.get1<{ id: number }>(
+    "SELECT id FROM archives WHERE path='one.rar'",
+  );
+  const { requestReviewDecision } = await import("../src/db");
+  const { applyPendingReviewDecisions } = await import("../src/engine");
+  expect(await requestReviewDecision(Number(row!.id), "reject")).toBe(true);
+  expect(await applyPendingReviewDecisions()).toBe(1);
+  expect(await archiveState("one.rar")).toEqual({
+    status: "failed",
+    errorKind: "review_rejected",
+  });
+  expect(readLog(rcloneLog)).toContain("purge ");
+  expect(readLog(rcloneLog)).toContain(
+    "/rclone-extractor-app/failed_archives/corrupted_archives/one.rar",
+  );
 });

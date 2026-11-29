@@ -1,9 +1,16 @@
 import { Hono } from "hono";
-import { store, getSetting } from "../db";
-import { layout, esc, fmtDisplayTime, info, asset, APP_VERSION } from "../ui";
-import { emptyState } from "../cardui";
+import {
+  store,
+  getSetting,
+  listAwaitingReview,
+  listReviewHistory,
+  type review_row,
+} from "../db";
+import { layout, esc, fmtDisplayTime, info, asset, app_version } from "../ui";
+import { emptyState, pill } from "../cardui";
 import { BOOT_AT } from "../config";
 import { formatDuration } from "../format";
+import { baseNameOf } from "../domain";
 import { csrfFor } from "./auth";
 import { configForm, controlsFragment } from "../views";
 import { resolveOutcome } from "../runs";
@@ -11,7 +18,7 @@ import { encryptionEnabled } from "../crypto";
 import { engineState } from "../engine";
 import { liveArchiveStates } from "../live";
 import { checkRclone, checkRclonex, pendingRcloneConfNotice } from "../rclone";
-import { tailRendered, LOG_TAIL_LIMIT } from "../log";
+import { tailRendered, log_tail_limit } from "../log";
 import { readErrorRows, renderFailureCards, renderSkipCards } from "../errorrows";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { readArchiveLogRows, renderArchiveLogRows } from "../archiverows";
@@ -56,7 +63,7 @@ pages.get("/config", async (c) => {
   const rclonexRow = rclonexRuntime.ok
     ? `<dt>rclonex</dt><dd><code>${esc(rclonexRuntime.detail)}</code><br><span class="muted">${esc(rclonexRuntime.bin)}</span></dd>`
     : `<dt>rclonex</dt><dd><span class="note err">not runnable</span><br><code>${esc(rclonexRuntime.detail)}</code></dd>`;
-  const versionRow = `<dt>App version</dt><dd><code>${esc(APP_VERSION)}</code></dd>`;
+  const versionRow = `<dt>App version</dt><dd><code>${esc(app_version)}</code></dd>`;
   const uptimeRow = `<dt>Uptime</dt><dd><code data-uptime-since="${esc(String(BOOT_AT.getTime()))}">${esc(formatDuration(Date.now() - BOOT_AT.getTime(), "0m 00s"))}</code></dd>`;
   const running = engineState.running;
   const dis = running ? " disabled" : "";
@@ -176,7 +183,7 @@ pages.get("/logs", async (c) => {
     ? { entries: [], lastId: 0 }
     : await tailRendered(
         { scope: "run", refId: Number(selected.id), kind: "main" },
-        LOG_TAIL_LIMIT,
+        log_tail_limit,
       );
   const archiveRows = isArchivesTab
     ? await readArchiveLogRows(Number(selected.id))
@@ -304,9 +311,117 @@ pages.get("/errors", async (c) => {
       <button class="btn small" type="button" data-copy-table="#errorCards">Copy all errors</button>
     </div>
     <div id="errorCards" data-live="${running ? "1" : "0"}">${renderFailureCards(rows)}</div>
-    <h2 class="section-title">Skipped archives ${info("Archives skipped by the built-in rules and by password detection: password protected, website dump, torrent collection, tiny or unreadable. Delete moves the file to the trash folder; Restore returns it to the queue.", "Skipped archives")}</h2>
+    <h2 class="section-title">Skipped archives ${info("Archives skipped by the built-in rules and by password detection: password protected, website dump, torrent collection, tiny or unreadable. Delete moves the file into its category; Restore returns it to the queue.", "Skipped archives")}</h2>
     ${renderSkipCards(rows)}
     ${renderPasswordList(pwRows)}
     <script src="${asset("copy.js")}" defer></script>`;
   return c.html(layout("Errors", body, "errors", csrfFor(c), "Archives that need attention: failures and password-protected files."));
+});
+
+function reviewCard(row: review_row, awaiting: boolean): string {
+  const id = encodeURIComponent(String(row.id));
+  const name = baseNameOf(row.path) || row.path;
+  const counts = `${row.files_extracted}/${row.files_total} extracted · ${row.files_failed} failed`;
+  const status = awaiting
+    ? pill("awaiting review", "warn")
+    : pill(row.review_decision === "accept" ? "accepted" : "rejected",
+        row.review_decision === "accept" ? "ok" : "err");
+  const decisions = awaiting
+    ? `<div class="btn-row">
+        <button class="btn small primary" hx-post="/awaiting-review/${id}/accept" hx-target="#review-sections" hx-swap="outerHTML" aria-label="Accept ${esc(name)}">Accept</button>
+        <button class="btn small danger" hx-post="/awaiting-review/${id}/reject" hx-target="#review-sections" hx-swap="outerHTML" data-confirm="Reject this archive?|Reject" aria-label="Reject ${esc(name)}">Reject</button>
+      </div>`
+    : "";
+  return `<div class="card review-card">
+    <div class="error-card-head">
+      <span class="error-name" title="${esc(row.path)}">${esc(name)}</span>
+      <span class="queue-id">Queue ID #${row.id}</span>
+      ${status}
+    </div>
+    <div class="error-path muted">${esc(row.path)}</div>
+    <p class="muted">${esc(counts)}</p>
+    ${decisions}
+  </div>`;
+}
+
+export async function reviewSections(runId: number): Promise<string> {
+  if (runId <= 0) {
+    return `<div id="review-sections">${emptyState("<p>No runs yet. Start a task from the Progress page.</p>")}</div>`;
+  }
+  const [awaiting, history] = await Promise.all([
+    listAwaitingReview(runId),
+    listReviewHistory(runId),
+  ]);
+  const awaitingBody = awaiting.length
+    ? `<div class="error-grid">${awaiting.map((r) => reviewCard(r, true)).join("")}</div>`
+    : emptyState("<p>No archives awaiting review.</p>");
+  const historyBody = history.length
+    ? `<div class="error-grid">${history.map((r) => reviewCard(r, false)).join("")}</div>`
+    : emptyState("<p>No review decisions yet.</p>");
+  return `<div id="review-sections">
+    <div class="card">
+      <h2 class="section-title" style="margin-top:0">Awaiting Review ${info("Extracted archives with a high success ratio still need your decision. Accept keeps the files; Reject discards them.", "Awaiting Review")}</h2>
+      ${awaitingBody}
+    </div>
+    <div class="card">
+      <h2 class="section-title">History ${info("Archives you already accepted or rejected in this run.", "History")}</h2>
+      ${historyBody}
+    </div>
+  </div>`;
+}
+
+pages.get("/awaiting-review", async (c) => {
+  const runs = await store.query<LogRunRow>(
+    "SELECT id, started_at, finished_at, total, done, failed, skipped, interrupted, interrupted_reason, outcome, error_kind FROM runs ORDER BY id DESC LIMIT 50",
+  );
+  const running = engineState.running && engineState.runId > 0;
+  const asked = Number(c.req.query("run") ?? "");
+  const askedId = Number.isFinite(asked) && asked > 0 ? asked : 0;
+  const wantId = running ? engineState.runId : askedId;
+  let selected = wantId > 0
+    ? runs.find((r) => Number(r.id) === wantId) ?? null
+    : runs[0] ?? null;
+  if (!selected && wantId > 0) {
+    selected = await store.get1<LogRunRow>(
+      "SELECT id, started_at, finished_at, total, done, failed, skipped, interrupted, interrupted_reason, outcome, error_kind FROM runs WHERE id = ?",
+      [wantId],
+    );
+  }
+  const selectedId = selected ? Number(selected.id) : 0;
+  const runOptions = selected && !runs.some((r) => Number(r.id) === selectedId)
+    ? [selected, ...runs]
+    : runs;
+  const options = runOptions.length
+    ? runOptions
+        .map((r) => `<option value="${r.id}"${Number(r.id) === selectedId ? " selected" : ""}>Run #${r.id} · ${esc(fmtDisplayTime(r.started_at, true))} · ${r.done} done</option>`)
+        .join("")
+    : `<option value="0">No runs yet</option>`;
+  const picker = `<form class="session-picker" method="get" action="/awaiting-review">
+    <label class="field"><span>Run</span><select name="run">${options}</select></label>
+    <button class="btn small" type="submit">View</button>
+  </form>`;
+  const runNumber = selected
+    ? `<div class="card">
+        <h2 class="section-title" style="margin-top:0">Run Number</h2>
+        <div class="session-summary">
+          <span class="pill ok">Run #${selectedId}</span>
+          <span>${esc(fmtDisplayTime(selected.started_at, true))}</span>
+          <span class="summary-counts"><span class="muted">done ${selected.done}</span> · <span class="muted">failed ${selected.failed}</span> · <span class="muted">skipped ${selected.skipped}</span></span>
+          ${running && selectedId === engineState.runId ? `<span class="pill warn">live</span>` : ""}
+        </div>
+      </div>`
+    : `<div class="card">
+        <h2 class="section-title" style="margin-top:0">Run Number</h2>
+        ${emptyState(`<p class="muted">${wantId > 0 ? `Run #${wantId} was not found. It may have been cleared.` : "No runs yet. Start a task from the Progress page."}</p>`)}
+      </div>`;
+  const sections = await reviewSections(selectedId);
+  return c.html(
+    layout(
+      "Awaiting Review",
+      `<div class="log-toolbar">${picker}</div>${runNumber}${sections}`,
+      "awaiting-review",
+      csrfFor(c),
+      "Review extracted archives that need a decision.",
+    ),
+  );
 });

@@ -15,7 +15,7 @@ export type ExtraFlagField = {
   fromLegacyRemoteFlags?: boolean;
 };
 
-export const EXTRA_FLAG_FIELDS: readonly ExtraFlagField[] = [
+export const extra_flag_fields: readonly ExtraFlagField[] = [
   {
     key: "lsf_extra_flags",
     label: "Listing (lsf)",
@@ -50,7 +50,7 @@ export const EXTRA_FLAG_FIELDS: readonly ExtraFlagField[] = [
     label: "Move (moveto)",
     binary: "rclone",
     command: "moveto",
-    desc: "Extra flags for rclone moveto (trash and Delete/Restore).",
+    desc: "Extra flags for rclone moveto (category moves and Delete/Restore).",
   },
   {
     key: "cat_extra_flags",
@@ -88,7 +88,7 @@ export function extraFlagKey(
   binary: "rclone" | "rclonex",
   command: string,
 ): string | undefined {
-  return EXTRA_FLAG_FIELDS.find(
+  return extra_flag_fields.find(
     (f) => f.binary === binary && f.command === command,
   )?.key;
 }
@@ -119,7 +119,7 @@ function flagNames(args: string[]): string[] {
   return names;
 }
 
-const HELP_FLAG_RE = /--?[A-Za-z][A-Za-z0-9-]*/g;
+const help_flag_re = /--?[A-Za-z][A-Za-z0-9-]*/g;
 
 function helpEnv(): Record<string, string> {
   const keep = [
@@ -170,7 +170,7 @@ async function loadKnownFlags(
   }
   const names = new Set<string>();
   for (const text of outputs) {
-    for (const m of text.matchAll(HELP_FLAG_RE)) names.add(m[0]);
+    for (const m of text.matchAll(help_flag_re)) names.add(m[0]);
   }
   return names.size > 0 ? names : null;
 }
@@ -218,7 +218,7 @@ export async function validateStoredExtraFlags(
   settings: Record<string, string>,
 ): Promise<string[]> {
   const problems: string[] = [];
-  for (const field of EXTRA_FLAG_FIELDS) {
+  for (const field of extra_flag_fields) {
     const raw = settings[field.key] ?? "";
     if (!raw.trim()) continue;
     const check = await validateExtraFlags(field, raw);

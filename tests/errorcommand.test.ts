@@ -12,6 +12,7 @@ let runId = 0;
 
 const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   echo "./broken.zip;100000"
   exit 0
@@ -39,6 +40,7 @@ beforeAll(async () => {
   db = await import("../src/db");
   await db.initDb();
   await db.setSetting("scan_root", join(base, "scan"));
+  await db.setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await db.setSetting("remote_flags", "");
   // This suite tests error logging, not retries: keep its failing extract fast.
   await db.setSetting("retry_cooldown_seconds", "0");

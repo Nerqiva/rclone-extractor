@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { parseTrashDir } from "../src/archive";
+import { parseAppDir } from "../src/appdir";
 import {
   parseTmpDir,
   tmpRootPath,
@@ -9,83 +9,80 @@ import {
   tmpArchiveDir,
   tmpResumeDir,
   tmpResumeStemDir,
-  RESUME_DIR,
-  TMP_DIR,
-  TMP_RUN_DIR_RE,
+  resume_dir,
+  tmp_dir,
+  tmp_run_dir_re,
 } from "../src/tmpdir";
 
 const ROOT = "remote:bucket";
-const TRASH = "trash";
-const TD = (value: string) => parseTrashDir(value)!;
+const APP = "remote:bucket/app";
+const ad = (value: string) => parseAppDir(value)!;
 
 test("default relative value is accepted", () => {
-  const spec = parseTmpDir(TMP_DIR, ROOT, TD(TRASH));
+  const spec = parseTmpDir(tmp_dir, ROOT, ad(APP));
   expect(spec).toEqual({ kind: "relative", value: ".Rclone-Extractor-tmp" });
 });
 
 test("nested relative value is accepted and normalized", () => {
-  expect(parseTmpDir("tmp/deep/work/", ROOT, TD(TRASH))).toEqual({
+  expect(parseTmpDir("tmp/deep/work/", ROOT, ad(APP))).toEqual({
     kind: "relative",
     value: "tmp/deep/work",
   });
-  expect(parseTmpDir("./tmp", ROOT, TD(TRASH))).toEqual({ kind: "relative", value: "tmp" });
+  expect(parseTmpDir("./tmp", ROOT, ad(APP))).toEqual({ kind: "relative", value: "tmp" });
 });
 
 test("absolute remote path is preserved", () => {
-  expect(parseTmpDir("myremote:path/to/tmp", ROOT, TD(TRASH))).toEqual({
+  expect(parseTmpDir("myremote:path/to/tmp", ROOT, ad(APP))).toEqual({
     kind: "absolute",
     value: "myremote:path/to/tmp",
   });
-  // A bare remote ("remote:") names the root of the remote: using it as a
-  // temp dir would put scratch data at the top level of the remote, so it
-  // is refused.
-  expect(parseTmpDir("remote:", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir("remote:", ROOT, ad(APP))).toBeNull();
 });
 
 test("absolute local path is preserved", () => {
-  expect(parseTmpDir("/mnt/nas/tmp", ROOT, TD(TRASH))).toEqual({
+  expect(parseTmpDir("/mnt/nas/tmp", ROOT, ad(APP))).toEqual({
     kind: "absolute",
     value: "/mnt/nas/tmp",
   });
-  expect(parseTmpDir("/", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir("/", ROOT, ad(APP))).toBeNull();
 });
 
 test("absolute tmp overlapping the scan root is refused", () => {
-  // With a local scan root, an absolute temp dir that contains or equals
-  // the scan root (or its trash dir) is refused.
-  expect(parseTmpDir("/", "/data/scan", TD(TRASH))).toBeNull();
-  expect(parseTmpDir("/data", "/data/scan", TD(TRASH))).toBeNull();
-  expect(parseTmpDir("/data/scan", "/data/scan", TD(TRASH))).toBeNull();
-  expect(parseTmpDir("/data/scan/tmp", "/data/scan", TD(TRASH))).toBeNull();
-  expect(parseTmpDir("/data/scan-trash", "/data/scan", TD(TRASH))).not.toBeNull();
-  expect(parseTmpDir("/data/tmp", "/data/scan", TD(TRASH))).not.toBeNull();
+  const spec = ad("/data/scan/.app");
+  expect(parseTmpDir("/", "/data/scan", spec)).toBeNull();
+  expect(parseTmpDir("/data", "/data/scan", spec)).toBeNull();
+  expect(parseTmpDir("/data/scan", "/data/scan", spec)).toBeNull();
+  expect(parseTmpDir("/data/scan/tmp", "/data/scan", spec)).toBeNull();
+  expect(parseTmpDir("/data/scan-trash", "/data/scan", spec)).not.toBeNull();
+  expect(parseTmpDir("/data/tmp", "/data/scan", spec)).not.toBeNull();
 });
 
-test("empty values are rejected (caller falls back to default)", () => {
-  expect(parseTmpDir("", ROOT, TD(TRASH))).toBeNull();
-  expect(parseTmpDir("   ", ROOT, TD(TRASH))).toBeNull();
+test("empty values are rejected", () => {
+  expect(parseTmpDir("", ROOT, ad(APP))).toBeNull();
+  expect(parseTmpDir("   ", ROOT, ad(APP))).toBeNull();
 });
 
 test("dot segments are rejected", () => {
-  expect(parseTmpDir(".", ROOT, TD(TRASH))).toBeNull();
-  expect(parseTmpDir("a/./b", ROOT, TD(TRASH))).toBeNull();
-  expect(parseTmpDir("..", ROOT, TD(TRASH))).toBeNull();
-  expect(parseTmpDir("a/../../b", ROOT, TD(TRASH))).toBeNull();
+  expect(parseTmpDir(".", ROOT, ad(APP))).toBeNull();
+  expect(parseTmpDir("a/./b", ROOT, ad(APP))).toBeNull();
+  expect(parseTmpDir("..", ROOT, ad(APP))).toBeNull();
+  expect(parseTmpDir("a/../../b", ROOT, ad(APP))).toBeNull();
 });
 
-test("refusing to overlap the scan root or the trash dir", () => {
-  expect(parseTmpDir("remote:bucket", ROOT, TD(TRASH))).toBeNull();
-  expect(parseTmpDir(TRASH, ROOT, TD(TRASH))).toBeNull();
-  expect(parseTmpDir("trash/archives", ROOT, TD(TRASH))).toBeNull();
-  expect(parseTmpDir("trash/subdir", ROOT, TD("trash/subdir"))).toBeNull();
-  expect(parseTmpDir("tmp", ROOT, TD(TRASH))).not.toBeNull();
+test("refusing to overlap the scan root or the app dir", () => {
+  expect(parseTmpDir(ROOT, ROOT, ad(APP))).toBeNull();
+  expect(parseTmpDir("app", ROOT, ad(APP))).toBeNull();
+  expect(parseTmpDir("app/archives", ROOT, ad(APP))).toBeNull();
+  expect(parseTmpDir("app/subdir", ROOT, ad("remote:bucket/app/subdir"))).toBeNull();
+  expect(parseTmpDir("tmp", ROOT, ad(APP))).not.toBeNull();
+  expect(parseTmpDir("app", ROOT, null)).not.toBeNull();
 });
 
-test("absolute trash dir under the root is protected", () => {
-  const absTrash = TD("remote:bucket/.Trash");
-  expect(parseTmpDir(".Trash", ROOT, absTrash)).toBeNull();
-  expect(parseTmpDir("remote:bucket/.Trash/tmp", ROOT, absTrash)).toBeNull();
-  expect(parseTmpDir("tmp", ROOT, absTrash)).not.toBeNull();
+test("absolute app dir under the root is protected", () => {
+  const spec = ad("/data/scan/.app");
+  expect(parseTmpDir(".app", "/data/scan", spec)).toBeNull();
+  expect(parseTmpDir("/data/scan/.app/tmp", "/data/scan", spec)).toBeNull();
+  expect(parseTmpDir("tmp", "/data/scan", spec)).not.toBeNull();
 });
 
 test("tmpRootPath resolves relative paths against the root", () => {
@@ -107,18 +104,18 @@ test("run/archive/stem path layout", () => {
 });
 
 test("resume paths are keyed by archive and independent of the run", () => {
-  expect(RESUME_DIR).toBe("resume");
+  expect(resume_dir).toBe("resume");
   expect(tmpResumeDir("root/tmp", 7)).toBe("root/tmp/resume/7");
   expect(tmpResumeStemDir("root/tmp", 7, "archive")).toBe(
     "root/tmp/resume/7/archive",
   );
 });
 
-test("TMP_RUN_DIR_RE matches only app-owned run dirs", () => {
-  expect(TMP_RUN_DIR_RE.test("run_1")).toBe(true);
-  expect(TMP_RUN_DIR_RE.test("run_12345")).toBe(true);
-  expect(TMP_RUN_DIR_RE.test("123")).toBe(false);
-  expect(TMP_RUN_DIR_RE.test("keep-me")).toBe(false);
-  expect(TMP_RUN_DIR_RE.test("run_")).toBe(false);
-  expect(TMP_RUN_DIR_RE.test("run_x")).toBe(false);
+test("tmp_run_dir_re matches only app-owned run dirs", () => {
+  expect(tmp_run_dir_re.test("run_1")).toBe(true);
+  expect(tmp_run_dir_re.test("run_12345")).toBe(true);
+  expect(tmp_run_dir_re.test("123")).toBe(false);
+  expect(tmp_run_dir_re.test("keep-me")).toBe(false);
+  expect(tmp_run_dir_re.test("run_")).toBe(false);
+  expect(tmp_run_dir_re.test("run_x")).toBe(false);
 });

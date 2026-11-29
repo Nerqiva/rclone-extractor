@@ -6,11 +6,11 @@ import {
 } from "node:crypto";
 import { SECRET_KEY } from "./config";
 
-const PREFIX = "enc:v1:";
-const SALT_LEN = 16;
-const IV_LEN = 12;
-const TAG_LEN = 16;
-const KEY_LEN = 32;
+const prefix = "enc:v1:";
+const salt_len = 16;
+const iv_len = 12;
+const tag_len = 16;
+const key_len = 32;
 
 export function encryptionEnabled(): boolean {
   return SECRET_KEY.length > 0;
@@ -19,14 +19,14 @@ export function encryptionEnabled(): boolean {
 // One salt per stored secret. Deriving it again on every read costs ~23 ms,
 // so keep a small bounded cache keyed by salt. A new salt still pays scrypt.
 const derivedKeys = new Map<string, Buffer>();
-const MAX_CACHED_KEYS = 16;
+const max_cached_keys = 16;
 
 function deriveKey(salt: Buffer): Buffer {
   const cacheKey = salt.toString("hex");
   const cached = derivedKeys.get(cacheKey);
   if (cached) return cached;
-  const key = scryptSync(SECRET_KEY, salt, KEY_LEN);
-  if (derivedKeys.size >= MAX_CACHED_KEYS) {
+  const key = scryptSync(SECRET_KEY, salt, key_len);
+  if (derivedKeys.size >= max_cached_keys) {
     const oldest = derivedKeys.keys().next().value;
     if (oldest) derivedKeys.delete(oldest);
   }
@@ -36,8 +36,8 @@ function deriveKey(salt: Buffer): Buffer {
 
 export function encrypt(plain: string): string {
   if (!encryptionEnabled()) return plain;
-  const salt = randomBytes(SALT_LEN);
-  const iv = randomBytes(IV_LEN);
+  const salt = randomBytes(salt_len);
+  const iv = randomBytes(iv_len);
   const key = deriveKey(salt);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   const ciphertext = Buffer.concat([
@@ -46,22 +46,22 @@ export function encrypt(plain: string): string {
   ]);
   const tag = cipher.getAuthTag();
   const payload = Buffer.concat([salt, iv, tag, ciphertext]);
-  return PREFIX + payload.toString("base64");
+  return prefix + payload.toString("base64");
 }
 
 export function isEncrypted(value: string): boolean {
-  return value.startsWith(PREFIX);
+  return value.startsWith(prefix);
 }
 
 export function decrypt(stored: string): string | undefined {
   if (!isEncrypted(stored)) return stored;
   if (!encryptionEnabled()) return undefined;
   try {
-    const payload = Buffer.from(stored.slice(PREFIX.length), "base64");
-    const salt = payload.subarray(0, SALT_LEN);
-    const iv = payload.subarray(SALT_LEN, SALT_LEN + IV_LEN);
-    const tag = payload.subarray(SALT_LEN + IV_LEN, SALT_LEN + IV_LEN + TAG_LEN);
-    const ciphertext = payload.subarray(SALT_LEN + IV_LEN + TAG_LEN);
+    const payload = Buffer.from(stored.slice(prefix.length), "base64");
+    const salt = payload.subarray(0, salt_len);
+    const iv = payload.subarray(salt_len, salt_len + iv_len);
+    const tag = payload.subarray(salt_len + iv_len, salt_len + iv_len + tag_len);
+    const ciphertext = payload.subarray(salt_len + iv_len + tag_len);
     const key = deriveKey(salt);
     const decipher = createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAuthTag(tag);

@@ -71,6 +71,7 @@ beforeAll(async () => {
   // still appends to it, so the failure test can see that listing was tried.
   const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$*" in
     *--recursive*)
@@ -100,6 +101,7 @@ exit 0
   await db.initDb();
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", join(base, "app"));
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");

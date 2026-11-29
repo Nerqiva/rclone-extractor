@@ -9,10 +9,10 @@ export type RcloneConfResult =
   | { ok: true; text: string; base64: string }
   | { ok: false; error: string };
 
-const SECTION_RE = /(^|\r?\n)\s*\[[^\]\r\n]+\]\s*(\r?\n|$)/;
+const section_re = /(^|\r?\n)\s*\[[^\]\r\n]+\]\s*(\r?\n|$)/;
 
 function looksLikeIni(value: string): boolean {
-  return SECTION_RE.test(value);
+  return section_re.test(value);
 }
 
 function tryDecodeBase64(value: string): string | null {

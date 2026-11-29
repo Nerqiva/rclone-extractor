@@ -465,13 +465,31 @@ test("config Save writes the settings and returns a saved fragment and toast", a
   expect(body).toContain('value="buttons/saved-root"');
 });
 
-test("config Save accepts an rclone remote path as trash_dir", async () => {
+test("config Save accepts a full rclone remote path as the app directory", async () => {
   const form = new FormData();
-  form.append("trash_dir", "archive:Trash");
+  form.append("rclone_extractor_app_dir", "archive:App");
   const res = await app.request("/config", { method: "POST", body: form });
   expect(res.status).toBe(200);
   expect(await res.text()).toContain("Saved.");
-  expect(await db.getSetting("trash_dir")).toBe("archive:Trash");
+  expect(await db.getSetting("rclone_extractor_app_dir")).toBe("archive:App");
+});
+
+test("config Save rejects a relative app directory", async () => {
+  await db.setSetting("rclone_extractor_app_dir", "archive:App");
+  const form = new FormData();
+  form.append("rclone_extractor_app_dir", ".Trash");
+  const res = await app.request("/config", { method: "POST", body: form });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("HX-Trigger")).toContain("full path");
+  expect(await db.getSetting("rclone_extractor_app_dir")).toBe("archive:App");
+});
+
+test("config form renders the app directory field without a relative default", async () => {
+  const html = await configForm();
+  expect(html).toContain('name="rclone_extractor_app_dir"');
+  expect(html).toContain("App directory");
+  expect(html).toContain("/local/path or remote:path");
+  expect(html).not.toContain('name="trash_dir"');
 });
 
 test("Backup download returns a JSON attachment and omits secrets unless ticked", async () => {

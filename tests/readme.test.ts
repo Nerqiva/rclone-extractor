@@ -74,13 +74,13 @@ function collectSettings(): string[] {
     const code = readFileSync(file, "utf8");
     for (const m of code.matchAll(/setSetting\(\s*"(\w+)"/g)) keys.add(m[1]);
   }
-  // SETTING_KEYS are written through a loop, so the call site is dynamic.
+  // setting_keys are written through a loop, so the call site is dynamic.
   const actions = readFileSync(join(ROOT, "src/routes/actions.ts"), "utf8");
-  const block = /const SETTING_KEYS\s*=\s*\[([^\]]+)\]/.exec(actions)?.[1] ?? "";
+  const block = /const setting_keys\s*=\s*\[([^\]]+)\]/.exec(actions)?.[1] ?? "";
   for (const m of block.matchAll(/"(\w+)"/g)) keys.add(m[1]);
   // Secrets injected from the environment also live in the settings table.
   const db = readFileSync(join(ROOT, "src/db/index.ts"), "utf8");
-  const secrets = /SECRET_KEYS\s*=\s*new Set\(\[([^\]]+)\]\)/.exec(db)?.[1] ?? "";
+  const secrets = /secret_keys\s*=\s*new Set\(\[([^\]]+)\]\)/.exec(db)?.[1] ?? "";
   for (const m of secrets.matchAll(/"(\w+)"/g)) keys.add(m[1]);
   for (const key of INTERNAL_KEYS) keys.delete(key);
   return [...keys];

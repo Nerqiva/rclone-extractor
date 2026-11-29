@@ -1,5 +1,5 @@
 import { test, expect, beforeAll, afterEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -30,6 +30,7 @@ case "$1" in
     ;;
   cat)
     shift
+    printf '%s\n' "$1" > "${mockDir}/last_cat"
     if [ -f "${mockDir}/slow" ]; then sleep 1; fi
     offset=0; count=9999999
     while [ $# -gt 0 ]; do
@@ -77,7 +78,7 @@ let cappedRunId: number;
 let cappedArchiveId: number;
 
 beforeAll(async () => {
-  capLimit = (await import("../src/log")).LOG_EXPORT_LIMIT;
+  capLimit = (await import("../src/log")).log_export_limit;
   const ts = new Date().toISOString();
   cappedRunId = await store.insertReturningId(
     "INSERT INTO runs(started_at, total) VALUES(?, 0)",
@@ -300,4 +301,20 @@ test("a log under the cap downloads with no truncation header", async () => {
   expect(res.status).toBe(200);
   expect(res.headers.get("X-Log-Truncated")).toBeNull();
   expect(await res.text()).toContain("small");
+});
+
+test("a failed archive downloads from its category, not the scan root", async () => {
+  const { setSetting } = await import("../src/db");
+  const appDir = join(process.env.DATA_DIR!, "app");
+  await setSetting("rclone_extractor_app_dir", appDir);
+  const ts = new Date().toISOString();
+  const id = await store.insertReturningId(
+    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at) VALUES(?, 19, 'failed', 'extract', ?, ?)",
+    ["nested/failed.zip", ts, ts],
+  );
+  const res = await pages.request(`/download/archive-file/${id}`);
+  expect(res.status).toBe(200);
+  expect(readFileSync(join(mockDir, "last_cat"), "utf8").trim()).toBe(
+    join(appDir, "failed_archives", "other", "nested", "failed.zip"),
+  );
 });

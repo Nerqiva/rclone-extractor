@@ -1,20 +1,15 @@
-import {
-  isAbsoluteRemotePath,
-  trashDirFull,
-  trashDirRel,
-  type TrashDirSpec,
-} from "./archive";
+import { appDirFull, appDirRel, isFullPath, type AppDirSpec } from "./appdir";
 
-export const TMP_DIR = ".Rclone-Extractor-tmp";
+export const tmp_dir = ".Rclone-Extractor-tmp";
 
-/** Matches app-owned run directories inside TMP_DIR; everything else is left alone. */
-export const TMP_RUN_DIR_RE = /^run_(\d+)$/;
+/** Matches app-owned run directories inside tmp_dir; everything else is left alone. */
+export const tmp_run_dir_re = /^run_(\d+)$/;
 
 /** Directory holding extraction data that survives across runs. */
-export const RESUME_DIR = "resume";
+export const resume_dir = "resume";
 
 /** How long a failed archive's extracted data is kept for a later retry. */
-export const RESUME_TTL_MS = 24 * 60 * 60 * 1000;
+export const resume_ttl_ms = 24 * 60 * 60 * 1000;
 
 export type TmpDirSpec =
   | { kind: "relative"; value: string } // resolved against the scan root
@@ -24,48 +19,37 @@ function norm(p: string): string {
   return p.trim().replace(/^\.\//, "").replace(/\/+$/, "");
 }
 
-/**
- * Normalize and validate a user-supplied tmp_dir. Returns null when the value
- * is unusable (message-worthy). Callers should ask the user for a different
- * value. Empty input falls back to the default (callers treat "" as unset).
- */
 export function parseTmpDir(
   raw: string,
   scanRoot: string,
-  trashDir: TrashDirSpec,
+  appDir: AppDirSpec | null,
 ): TmpDirSpec | null {
   const trimmed = norm(raw);
   if (!trimmed) return null;
   if (trimmed === "/") return null;
-  // "remote:" (bare remote) or "C:" (drive root): nothing to safely purge.
   if (trimmed.endsWith(":")) return null;
   if (trimmed.includes("..")) return null;
   if (trimmed.includes("\0")) return null;
 
-  const absolute = isAbsoluteRemotePath(trimmed);
+  const absolute = isFullPath(trimmed);
   if (!absolute && !/^[A-Za-z0-9._/-]+$/.test(trimmed)) return null;
 
   const scan = norm(scanRoot);
-  const trashFull = norm(trashDirFull(trashDir, scan));
-  const trashRel = trashDirRel(trashDir, scan);
+  const appFull = appDir ? norm(appDirFull(appDir)) : "";
+  const appRel = appDir ? appDirRel(appDir, scan) : "";
   const absTmp = absolute ? trimmed : scan ? `${scan}/${trimmed}` : trimmed;
 
   const overlaps = (a: string, b: string): boolean =>
     a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 
-  // A temp dir that coincides with the scan root or the trash dir (or the
-  // scan-root/trash combo) would let the sweeper eat archives or trashed
-  // files. Refuse those; anything nested under trash is also refused.
   if (scan && trimmed === scan) return null;
-  if (trashRel && trimmed === trashRel) return null;
-  if (trashRel && trimmed.startsWith(`${trashRel}/`)) return null;
-  if (trashRel && trashRel.startsWith(`${trimmed}/`)) return null;
-  // Absolute temp dirs get no promote exclusion from overlapping the scan
-  // tree, so they may not overlap scan/trash at all (not even as a parent).
+  if (appRel && trimmed === appRel) return null;
+  if (appRel && trimmed.startsWith(`${appRel}/`)) return null;
+  if (appRel && appRel.startsWith(`${trimmed}/`)) return null;
   if (absolute) {
     if (scan && overlaps(absTmp, scan)) return null;
-    if (trashFull && overlaps(absTmp, trashFull)) return null;
-  } else if (trashFull && overlaps(absTmp, trashFull)) {
+    if (appFull && overlaps(absTmp, appFull)) return null;
+  } else if (appFull && overlaps(absTmp, appFull)) {
     return null;
   }
 
@@ -109,7 +93,7 @@ export function tmpStemDir(
 
 /** Directory holding resume data for one archive across runs. */
 export function tmpResumeDir(tmpRoot: string, archiveId: number): string {
-  return `${tmpRoot}/${RESUME_DIR}/${archiveId}`;
+  return `${tmpRoot}/${resume_dir}/${archiveId}`;
 }
 
 /** Extraction destination for one archive, retained after a failed attempt. */

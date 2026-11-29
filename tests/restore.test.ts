@@ -18,7 +18,7 @@ if [ "$1" = "--config" ]; then shift 2; fi
 case "$1" in
   lsl)
     case "$2" in
-      *trash*)
+      *protected_archives*)
         if [ -f "${markers}/fail_probe" ]; then exit 1; fi
         if [ -f "${markers}/absent3" ]; then exit 3; fi
         if [ -f "${markers}/absent" ]; then exit 0; fi
@@ -69,7 +69,7 @@ beforeAll(async () => {
   const scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
   await setSetting("scan_root", scanRoot);
-  await setSetting("trash_dir", "trash");
+  await setSetting("rclone_extractor_app_dir", join(scanRoot, "app"));
   performPasswordMove = (await import("../src/engine")).performPasswordMove;
 });
 
@@ -82,7 +82,7 @@ beforeEach(async () => {
   rmSync(moveLog, { force: true });
 });
 
-test("restore drops the row only when lsl confirms the trash copy is gone", async () => {
+test("restore drops the row only when lsl confirms the category copy is gone", async () => {
   writeFileSync(join(markers, "absent"), "");
   const id = await insertDeleted("gone/protected.rar");
   const result = await performPasswordMove("restore", id);
@@ -112,7 +112,7 @@ test("a failed lsl keeps the archive row and its log", async () => {
   ).not.toBeNull();
 });
 
-test("a present trash copy is restored normally", async () => {
+test("a present category copy is restored normally", async () => {
   const id = await insertDeleted("back/protected.rar");
   const result = await performPasswordMove("restore", id);
   expect(result.kind).toBe("moved");
@@ -127,7 +127,7 @@ const scanRoot = join(base, "scan");
 const setPath = "set/protected.part1.rar";
 const setParts = ["set/protected.part2.rar", "set/protected.part3.rar"];
 
-test("delete moves every part of a set to trash", async () => {
+test("delete moves every part of a set to its category", async () => {
   writeFileSync(join(markers, "absent"), "");
   const id = await insertDeleted(setPath, "password", setParts);
   const result = await performPasswordMove("delete", id);
@@ -136,7 +136,7 @@ test("delete moves every part of a set to trash", async () => {
   expect(row?.status).toBe("deleted");
   const log = readFileSync(moveLog, "utf8");
   for (const rel of [setPath, ...setParts]) {
-    expect(log).toContain(`moveto ${join(scanRoot, rel)} ${join(scanRoot, "trash", rel)}`);
+    expect(log).toContain(`moveto ${join(scanRoot, rel)} ${join(scanRoot, "app", "protected_archives", rel)}`);
   }
 });
 
@@ -148,7 +148,7 @@ test("restore moves every part of a set back and re-queues it", async () => {
   expect(row?.status).toBe("queued");
   const log = readFileSync(moveLog, "utf8");
   for (const rel of [setPath, ...setParts]) {
-    expect(log).toContain(`moveto ${join(scanRoot, "trash", rel)} ${join(scanRoot, rel)}`);
+    expect(log).toContain(`moveto ${join(scanRoot, "app", "protected_archives", rel)} ${join(scanRoot, rel)}`);
   }
 });
 
@@ -172,7 +172,7 @@ test("a failed part rolls back the parts already moved", async () => {
   const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id=?", [id]);
   expect(row?.status).toBe("deleted");
   const log = readFileSync(moveLog, "utf8");
-  expect(log).toContain(`moveto ${join(scanRoot, "trash", setPath)} ${join(scanRoot, setPath)}`);
-  expect(log).toContain(`moveto ${join(scanRoot, setPath)} ${join(scanRoot, "trash", setPath)}`);
+  expect(log).toContain(`moveto ${join(scanRoot, "app", "protected_archives", setPath)} ${join(scanRoot, setPath)}`);
+  expect(log).toContain(`moveto ${join(scanRoot, setPath)} ${join(scanRoot, "app", "protected_archives", setPath)}`);
   expect(log).not.toContain(join(scanRoot, setParts[1]));
 });

@@ -2,8 +2,8 @@
 
 A small, self-hosted web app that scans an [rclone](https://rclone.org) remote
 for archives, extracts them **in place**, promotes the results up a directory,
-and moves the archive to a trash folder. It ships with a live progress page, a
-configuration page, and log/error views.
+and sorts the archive into a category under a configured app directory. It
+ships with a live progress page, a configuration page, and log/error views.
 
 Written in TypeScript and run directly by [Bun](https://bun.sh). No build step,
 no bundler, no client framework. The UI is server-rendered HTML with
@@ -12,7 +12,7 @@ no bundler, no client framework. The UI is server-rendered HTML with
 changed are replaced and text you select stays selected.
 
 ```
-scan  →  extract  →  promote  →  trash
+scan  →  extract  →  promote  →  categorize
 ```
 
 ---
@@ -50,13 +50,13 @@ scan  →  extract  →  promote  →  trash
   supported archives: `.zip .tar .tar.gz .tgz .taz .tar.bz2 .tb2 .tbz .tbz2
   .tz2 .tar.lz .tar.lz4 .tar.xz .txz .tar.zst .tzst .tar.br .tar.sz .tar.mz`,
   plus `.rar .7z .iso` and multivolume archives (`.partN.rar`, `.7z.NNN`).
-- **Extract → promote → trash** pipeline, one archive at a time, fully
+- **Extract → promote → categorize** pipeline, one archive at a time, fully
   cancellable mid-run.
 - **RcloneX extraction**. All archives are extracted with
   [Nerqiva/rclonex](https://github.com/Nerqiva/rclonex), including ZIP and
   TAR. RAR/RAR5, multivolume RAR, 7Z, multivolume 7Z and ISO9660 are
   supported. rclone still handles listing, inspection, promotion, cleanup and
-  trash. The archive password and buffer size are configured on the
+  category moves. The archive password and buffer size are configured on the
   Configuration page.
 - **Same-series archives in one directory skip pre-inspection**. The first
   archive of one archive family per directory (per run) is inspected before
@@ -68,16 +68,16 @@ scan  →  extract  →  promote  →  trash
   subdirectory each start their own group; nothing persists across runs.
 - **Content filters before extraction**. Every archive is inspected with
   `rclone archive list --files-only`; torrent/website/tiny/empty or
-  unreadable archives are skipped, never extracted. Archives in `trash_dir`
-  are not queued. Archives classified as website dumps (two or more distinct
+  unreadable archives are skipped, never extracted, and moved into a category
+  under the app directory. Archives under the app directory are not queued.
+  Archives classified as website dumps (two or more distinct
   web-development extensions anywhere in the archive) are skipped entirely.
   For RcloneX-handled formats (RAR/7Z/ISO/multivolume). Where inspection
   streams the whole archive. Inspection also runs **after
   extraction** on the extracted tree: website dumps and torrent collections
-  are skipped then (the extracted data is deleted, the archive is kept in
-  place). Everything else continues as a normal extraction. The same
-  extract-first path also applies to the same-series rest of a group (see
-  "Content filters" below).
+  are skipped then and moved into their categories. Everything else continues
+  as a normal extraction. The same extract-first path also applies to the
+  same-series rest of a group (see "Content filters" below).
 - **Configuration is editable mid-run**. The Configuration page stays
   usable while a task runs; changes apply from the next run (the running
   task uses a private snapshot of `rclone_conf`), and the Progress page
@@ -264,7 +264,7 @@ TRUST_PROXY=0                          # 1 = trust X-Forwarded-For/X-Real-IP for
 
 > The remaining settings (`scan_root`, the per-command `*_extra_flags` fields,
 > `queue_max`, `concurrency`, `max_archive_size`, `min_archive_size`, `sort_by`,
-> `sort_dir`, `trash_dir`, `resume`, `reuse_scan`) are configured on the
+> `sort_dir`, `rclone_extractor_app_dir`, `resume`, `reuse_scan`) are configured on the
 > **Configuration** page and stored in the database. See the tables below.
 
 ---
@@ -279,10 +279,11 @@ are stored immediately but apply from the **next run**. The running task
 is not affected. Specifically:
 
 - Everything the run uses is read once at its start and kept for its whole
-  lifetime (`scan_root`, limits, sort order, `concurrency`, `trash_dir`, `tmp_dir`,
-  `resume`, `reuse_scan`, `auto_skip_known`, all RcloneX settings, and every
-  `*_extra_flags` field). Crash recovery reads `trash_dir` from the saved
-  run row, so a mid-run change cannot move the trash check to another folder.
+  lifetime (`scan_root`, limits, sort order, `concurrency`,
+  `rclone_extractor_app_dir`, `tmp_dir`, `resume`, `reuse_scan`,
+  `auto_skip_known`, all RcloneX settings, and every `*_extra_flags` field).
+  Crash recovery reads `rclone_extractor_app_dir` from the saved run row, so a
+  mid-run change cannot move the category check to another directory.
 - At its start the run also takes a **private snapshot of `rclone_conf`**
   (a mode-`0600` copy kept for the duration of the run and deleted when it
   ends), so an rclone.conf saved mid-run cannot leak into the in-flight
@@ -303,7 +304,7 @@ is not affected. Specifically:
 The scan and queue building are always serial and finish before extraction
 starts. The `concurrency` setting (1–8, default `1`) then decides how many
 extraction workers run at once. Each worker takes one archive, runs the whole
-inspect → extract → promote → trash pipeline, then takes the next. With the
+inspect → extract → promote → categorize pipeline, then takes the next. With the
 default of `1` the behavior is unchanged; raising it processes different
 archives in parallel.
 
@@ -363,14 +364,14 @@ a later poll does not bring the button back.
 | `archive_list_extra_flags` | Extra flags for `rclone archive list` (pre-extraction inspection). |
 | `rclonex_extract_extra_flags` | Extra flags for `rclonex archive extract`. Password and window flags are configured separately. |
 | `move_extra_flags` | Extra flags for `rclone move` (promotion). |
-| `moveto_extra_flags` | Extra flags for `rclone moveto` (trash and Delete/Restore). |
+| `moveto_extra_flags` | Extra flags for `rclone moveto` (category moves and Delete/Restore). |
 | `cat_extra_flags` | Extra flags for `rclone cat` (downloads). |
 | `lsl_extra_flags` | Extra flags for `rclone lsl` (exists check). |
 | `lsjson_extra_flags` | Extra flags for `rclone lsjson` (size/mtime probe). |
 | `purge_extra_flags` | Extra flags for `rclone purge` (temp cleanup). |
 | `queue_max` | Maximum archives queued per run (default `500`). |
 | `concurrency` | Number of archives processed at the same time, `1`–`8` (default `1`). The scan and queue are still built serially; raising this runs that many extraction workers in parallel. Takes effect from the next run. |
-| `retry_cooldown_seconds` | Base wait before retrying a failed extract, promote (move) or trash (moveto), in whole seconds `0`–`86400` (default `60`). Each retry doubles it: 60s, 120s, 240s, for four attempts total. A skip request or hard stop ends the wait immediately and re-queues the archive; a soft stop waits it out. Password, website/torrent and other skip decisions are never retried. |
+| `retry_cooldown_seconds` | Base wait before retrying a failed extract, promote (move) or category move (moveto), in whole seconds `0`–`86400` (default `60`). Each retry doubles it: 60s, 120s, 240s, for four attempts total. A skip request or hard stop ends the wait immediately and re-queues the archive; a soft stop waits it out. Password, website/torrent and other skip decisions are never retried. |
 | `min_archive_size` | Ignore archives smaller than this: they are never queued and are re-evaluated on every run. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
 | `max_archive_size` | Ignore archives larger than this: they are never queued and are re-evaluated on every run, so raising the limit takes effect immediately. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
 | `auto_skip_known` | Keep reappearing archives classified as a torrent or website dump skipped automatically (default on; they are never re-queued/re-inspected). Uncheck to re-inspect such reappearing archives on later runs. |
@@ -378,7 +379,7 @@ a later poll does not bring the button back.
 | `rclonex_archive_password_enabled` + `rclonex_archive_password` | Password for encrypted RAR/7Z archives (multivolume sets included), off by default. It is exported as `RCLONE_ARCHIVE_PASSWORD` to rclonex during extraction, never passed in argv or written to the command log. The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
 | `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. `0` fetches only the requested span and retains nothing between reads, which can slow ZIP. Native 7z and RAR memory comes from the archive dictionary, not this flag. Budget the dictionary size plus 35 to 45 MiB. The 7-Zip 26.06 engine works with a 64 MiB dictionary on memory-limited systems, 128 MiB for a balance, and 512 MiB only when about 550 MiB of decompression RAM is available. The Configuration page asks for MB/GB. |
 | `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. Sorting covers the whole scan before `queue_max` selects the run, so a size sort can pick archives listed late. |
-| `trash_dir` | Where the processed archive is moved (default `.Trash`). A relative path resolves inside `scan_root`; a remote path such as `remote:Trash` or an absolute path is used as-is, and the archive's path is appended to it. |
+| `rclone_extractor_app_dir` | Root directory for processed archives. Required, with no default. A local value must start with `/`; a remote value must be `name:path`, such as `remote:extractor`. Relative values such as `.Trash` are rejected. Runs abort with `app_dir_not_configured` until it is set. Each destination appends the archive path relative to `scan_root`. Categories: `complete_extraction`, `partial_extraction`, `failed_archives/corrupted_archives`, `failed_archives/other`, `protected_archives`, `website_dumps`, `torrent_dumps`, `tiny_files`, `awaiting_review`. The whole app directory is excluded from scanning when it sits inside `scan_root`. |
 | `tmp_dir` | Where rclone extracts archives temporarily (default `.Rclone-Extractor-tmp`). A relative path resolves inside `scan_root`; use `remote:path/to/dir` or `/abs/local/path` to extract elsewhere. Extraction output that may be resumed lives under `<tmp_dir>/resume/<queue-id>/<stem>`. |
 | `resume` | **Continue previous task.** Re-queue interrupted archives on boot/start; when off, they are marked `failed`/`killed`. |
 | `rclone_conf` | Base64-encoded rclone config (encrypted at rest). Falls back to the `RCLONE_CONF` environment variable when empty. When set, it is written to `/app/data/rclone.conf` before rclone runs. If that path is not writable for any reason, it is written to `/tmp/app/data/rclone.conf` instead (warning in the server log and a toast). Otherwise the file at `/app/data/rclone.conf` (e.g. a mounted rclone.conf) is used as-is. |
@@ -481,14 +482,15 @@ extract: rclonex archive extract <ROOT>/<REL> <TMPDIR>/resume/<archiveid>/<stem>
 promote: rclone move <TMPDIR>/resume/<archiveid>/<stem> <ROOT>/<PARENT> [--exclude /<tmp-top-segment>/**] --delete-empty-src-dirs
 cleanup: rclone purge <TMPDIR>/resume/<archiveid>
 purge:   rclone purge <TMPDIR>/run_<runid>
-trash:   rclone moveto <ROOT>/<REL> <TRASH>/<REL>
+move:    rclone moveto <ROOT>/<REL> <APP_DIR>/<category>/<REL>
 ```
 
-`<TRASH>` is `<ROOT>/<trash_dir>` for a relative setting, or the full
-configured path for a remote or absolute one.
+`<APP_DIR>` is `rclone_extractor_app_dir`, a full local path or a `remote:path`.
+`<category>` is the category for the archive's outcome. `<REL>` is the archive
+path relative to `scan_root`.
 
-`extract`, `promote` and `trash` are each retried after a failure: four attempts
-in total, with waits of `retry_cooldown_seconds`, twice that and four times
+`extract`, `promote` and the category move are each retried after a failure:
+four attempts in total, with waits of `retry_cooldown_seconds`, twice that and four times
 that (60s, 120s, 240s by default). Listing, inspection, cleanup/purge,
 skipped archives and spawn failures are never retried. Every attempt gets its
 own `$ <redacted command>` marker and raw output block in the archive log, and
@@ -505,11 +507,12 @@ cooldown and removed only at a terminal outcome, or when the archive is
 skipped after extraction, or on a skip request / stop. Pre-extraction skips
 (empty, tiny, unreadable) do not purge it. A startup sweep removes resume dirs
 older than 24 hours or tied to archives that are no longer eligible for retry.
-A skip request or hard stop during a cooldown aborts the wait and re-queues the
-archive; a soft stop waits it out. Password, website/torrent, empty and
-unreadable archives are never resurrected by a retry. The per-archive **Skip
-archive** button on the job card works at every stage up to the move to
-trash; it is hidden once that stage begins.
+It leaves archives awaiting review alone. A skip request or hard stop during a
+cooldown aborts the wait and re-queues the archive; a soft stop waits it out.
+Password, website/torrent, empty and unreadable archives are never resurrected
+by a retry. The preserved tree under `awaiting_review` is kept until its decision
+is applied. The per-archive **Skip archive** button on the job card works at
+every stage up to the category move; it is hidden once that stage begins.
 
 The listing is spawned with `--fast-list` (fewer transactions on remotes that
 need it; a no-op where `lsf -R` already uses ListR), `--ignore-case` and one
@@ -531,9 +534,9 @@ a relative path is resolved under `<ROOT>`, while `remote:path/to/dir` or
 `/abs/local/path` are used as-is. Extracted files live in
 `<TMPDIR>/resume/<archiveid>/<stem>`, so a retry reuses the same tree and two
 archives with the same filename cannot collide. The maintenance/boot sweep
-removes stale resume trees whose archive is no longer eligible for retry.
-Anything else is left alone, including directories owned by a live instance
-on shared Postgres.
+removes stale resume trees whose archive is no longer eligible for retry. It
+keeps data under `app_dir/awaiting_review`. Anything else is left alone,
+including directories owned by a live instance on shared Postgres.
 
 Each `*_extra_flags` field is appended only to its own subcommand. Nothing
 leaks into another command, and `--config` is always ignored. All rclone output streams are stored
@@ -561,7 +564,7 @@ when tmp is nested, every promotion fails with
 Every rclone command shows its own live status and a thin progress bar in the
 same slot on the progress page: the listing (`lsf`), the queue build, the
 archive inspection (`archive list`), the extraction, the promotion (`move`),
-and the trash move (`moveto`) update one stage at a time as they cycle.
+and the category move (`moveto`) update one stage at a time as they cycle.
 Transfer commands stream single-line stats once per second (`--stats-one-line`);
 the app parses those lines to drive a live byte/percent/speed/ETA bar and
 filters them out of the archive log (they carry no error signal); everything
@@ -572,9 +575,10 @@ the run log with the attempt number and cooldown seconds.
 Directories matching the app's run layout (`run_<digits>/`, as created
 under `tmp_dir`) are purged automatically at boot, at the start of every run,
 and at the end of a run; non-empty directories are removed with `rclone
-purge`. Anything else inside `tmp_dir` is never deleted. It is left alone
-and only logged. The Configuration page also has a **Clear tmp directory**
-maintenance action.
+purge`. Preserved trees under `app_dir/awaiting_review` are never deleted while
+a decision is pending. Anything else inside `tmp_dir` is never deleted. It is
+left alone and only logged. The Configuration page also has a **Clear tmp
+directory** maintenance action.
 
 The Configuration page's maintenance actions (each asks for confirmation;
 all are disabled while a task is running except **Clear queues**):
@@ -598,16 +602,16 @@ TAR; there is no toggle.
 
 - **Format gate**. The RcloneX-only formats above are always queued (only the
   first volume of a set: `part1.rar` / `.7z.001` / plain `.rar`), and every
-  queued archive is extracted with rclonex. Promotion/move/trash/purge stay
-  rclone operations.
+  queued archive is extracted with rclonex. Promotion, category moves and
+  purge stay rclone operations.
 - **Multivolume sets**. A set is treated as one archive: only the first volume
   is queued and extracted (`name.part1.rar` / `part01.rar`, `name.rar` for old
   `.r00…` sets, or `name.7z.001`). Volumes 2..N are listed and attached to that
   first volume, never queued on their own. The job card and archive log row
-  show a small `N parts` marker, and **every part is moved to trash together**
-  after a successful extraction. Recovery also waits for all parts to be in
-  trash before finalizing an interrupted archive. The stem used for temp
-  extraction names strips the multivolume marker.
+  show a small `N parts` marker, and **every part is moved to its category
+  together** after a successful extraction. Recovery also waits for all parts
+  to be in the category before finalizing an interrupted archive. The stem
+  used for temp extraction names strips the multivolume marker.
 - **RAR5** is supported as part of the RAR format. No separate toggle.
 - **Unsupported formats**. Spanned or multi-disk ZIPs and multi-part TAR
   archives fail with an explicit error in rclonex.
@@ -622,9 +626,8 @@ TAR; there is no toggle.
   the tree is classified exactly like a pre-extraction listing: a dump with
   two or more distinct web-development extensions is treated as a
   **website dump**, and a collection that is at least 60% `.torrent` files
-  as **torrent**; in both cases the extracted tree is purged from the
-  temporary directory and the archive is left in place (never promoted,
-  never moved to trash). ZIP/TAR/etc. are classified before extraction as
+  as **torrent**; in both cases the archive is moved into `website_dumps` or
+  `torrent_dumps`. ZIP/TAR/etc. are classified before extraction as
   before. Except the "rest of the series" archives of a directory that
   contains multiple same-family archives (see **Content filters**), which
   are classified on the extracted tree like the RcloneX formats.
@@ -678,8 +681,7 @@ name. Same digit-free skeleton after stripping digits and non-letters
 `archive (1).zip`, `archive (2).zip`), or Levenshtein similarity ≥ 0.8.
 are extracted into the temporary tree first and inspected there, exactly
 like RcloneX-handled formats: website dumps and torrent collections are
-purged from the temporary directory and the archive stays in place (never
-promoted, never moved to trash). A group whose first archive **failed**
+moved into their categories and are never promoted. A group whose first archive **failed**
 inspection (torrent, website, tiny, empty, unreadable/password) keeps
 pre-extraction inspection for all of its archives. Unrelated filenames and
 archives of a different family in the same directory are pre-inspected
@@ -699,11 +701,18 @@ these holds:
 | `tiny` | ≥ 60% of files are smaller than 20 KB. |
 | `unreadable` | `archive list` fails (corrupt, truncated, or otherwise unreadable/unsupported). |
 
+Skipped archives are moved into a category under the app directory, with the
+archive path relative to `scan_root` appended: `password` to
+`protected_archives`, `website` to `website_dumps`, `torrent` to
+`torrent_dumps`, `tiny` and `empty` to `tiny_files`, and `unreadable` to
+`failed_archives/other`. A missing source archive records `source_missing` and
+is never moved.
+
 If the failure output mentions a password, the skip reason is `password`
 (same as a password failure during extraction). Skipped password archives are
 never re-queued on later runs; they are listed on the Errors page's
-**Password-protected** section, where they can be downloaded, moved to trash,
-or restored to the queue. Archives previously skipped as a
+**Password-protected** section, where they can be downloaded, moved into the
+category, or restored to the queue. Archives previously skipped as a
 torrent or website dump that reappear in a later listing are auto-skipped by
 default (see `auto_skip_known`).
 
@@ -714,6 +723,38 @@ above, which are made by the app after a successful listing) store a
 web-app-written diagnostic line instead, so the error row's **Copy/Download**
 always shows something. Never a bare 404. Binary failures that produce no
 output at all likewise get a single `exit N (no output)` diagnostic line.
+
+### Archive failure handling and review
+
+An archive whose extraction falls short is classified by its file counts.
+`files_total` comes from the archive listing and `files_extracted` from the
+rclonex result line. `files_failed` is `files_total - files_extracted`, never
+negative. ISO has no listable file count, so ISO failures always auto-fail.
+
+- A success ratio of at least 95% with a failure ratio of at most 5% puts the
+  archive in `awaiting_review`. The source archive stays in place and the
+  extracted tree is preserved at
+  `<app_dir>/awaiting_review/<run_id>/<archive_id>/<stem>`. The worker does not
+  wait. It continues with other archives.
+- A failure ratio above 5% moves the archive to
+  `failed_archives/corrupted_archives` with status `failed`. Other failures move
+  it to `failed_archives/other`.
+- Pending decisions are applied before the worker picks new work. A decision
+  committed but not applied is recovered at run start. Neither path extracts
+  the archive again.
+- Accepting a review promotes the preserved tree, moves the archive to
+  `partial_extraction`, sets status `done`, and clears `error_kind`. Rejecting
+  it discards the preserved tree, moves the archive to
+  `failed_archives/corrupted_archives`, sets status `failed`, and records
+  `error_kind = review_rejected`. Both actions answer HTTP 200. Each review is
+  recorded in history.
+- Successful archives move to `complete_extraction`. The phase label for these
+  moves is **Moving to category**.
+
+`GET /awaiting-review` lists the pending decisions. The POST routes
+`/awaiting-review/:id/accept` and `/awaiting-review/:id/reject` apply one
+decision. The GET route requires a session; the POST routes also require a CSRF
+token.
 
 ### Queue and re-runs
 
@@ -726,13 +767,13 @@ output at all likewise get a single `exit N (no output)` diagnostic line.
   skipped too. An archive sized exactly at a limit is kept.
 - `queue_max` (clamped to a positive integer) caps both how many paths are
   accepted while listing and how many queued rows are selected for a run.
-- New paths are added as `queued`. Archives whose path lives under
-  `trash_dir` are ignored both while listing and when the run selects
-  queued rows, so they are never (re-)processed.
+- New paths are added as `queued`. Archives whose path lives under the app
+  directory, including every category, are ignored both while listing and
+  when the run selects queued rows, so they are never (re-)processed.
 - A path already marked `done` that appears in
   the listing again is treated as a new upload and re-queued. The original
-  archive is moved to trash on processing, so a reappearing path is a fresh
-  file. A reappearing path previously classified as
+  archive is moved into `complete_extraction` on processing, so a reappearing
+  path is a fresh file. A reappearing path previously classified as
   a torrent or website dump is likewise skipped by default (see
   `auto_skip_known`).
 - **Start** re-queues archives in the `failed` state and clears their
@@ -763,7 +804,7 @@ output at all likewise get a single `exit N (no output)` diagnostic line.
   A skip affects only the archive/stage in flight. Never subsequent
   archives, later runs, or the queue order. A skip asked while nothing
   matching is in flight is refused with a toast instead of being silently
-  dropped. Skipping an archive never moves it to the trash folder.
+  dropped. Skipping an archive never moves it into a category.
 - **Stored scan results can be reused.** Every completed scan replaces the
   stored listing in the database. When `reuse_scan` is enabled and that
   listing came from the same `scan_root`, the run skips the remote listing and
@@ -774,9 +815,10 @@ output at all likewise get a single `exit N (no output)` diagnostic line.
 - All action buttons share the same feedback: a spinner and disabled state
   while the request is in flight, then a toast (via the `HX-Trigger` response
   header) reporting the outcome.
-- An archive becomes `done` only when extract, promote, cleanup, and trash all
-  succeed. Cleanup failure is logged as a warning; extract, promote, or trash
-  failure marks the archive `failed`. A run stopped by the user ends with
+- An archive becomes `done` only when extract, promote, cleanup, and the
+  category move all succeed. Cleanup failure is logged as a warning; extract,
+  promote, or category move failure marks the archive `failed`. A run stopped
+  by the user ends with
   `outcome = interrupted` (``interrupted = 1``) and ends with **Interrupted**
   shown in the UI; a run the host stops (crash, SIGKILL/OOM, or `SIGTERM`/
   `SIGINT` at shutdown) ends with `outcome = killed` (**Killed**), and a run
@@ -812,9 +854,11 @@ output at all likewise get a single `exit N (no output)` diagnostic line.
 - An **app-caused error** (misconfiguration, a listing failure the app
   surfaces as an exception, a database error) closes the run with
   `outcome = error` and an `error_kind` code. `no_scan_root`,
-  `invalid_trash_dir`, `invalid_tmp_dir`, `listing_failed`, or
-  `engine_error`. Plus log lines in the run's `errors` log. App errors never
-  show as Interrupted or Completed.
+  `app_dir_not_configured`, `invalid_tmp_dir`, `listing_failed`, or
+  `engine_error`. Two more error kinds apply to individual archives.
+  `source_missing` records a source archive that disappeared, and
+  `review_rejected` records a rejected pending review. Plus log lines in the
+  run's `errors` log. App errors never show as Interrupted or Completed.
 
 This makes an interrupted or killed run safe to resume by simply restarting
 the app.
@@ -905,16 +949,16 @@ instead of showing the newest one.
   download resumes in the browser's download manager / `wget -c` /
   `aria2c -c`. Larger ones stream chunked with `Content-Range`), and
   **Delete**.
-  which moves the file to the configured trash folder after a confirmation
-  (never outright deletion, and never over anything already in the trash).
+  which moves the file into `protected_archives` after a confirmation, never
+  deleting it outright.
   One archive-file download can stream at a time. App-wide; while one is
   in flight the other **Download** buttons are greyed out and a second request
   is refused with a 409. Skip and stop no longer kill an in-flight download.
   The same file can't be deleted (or restored) while it is streaming. A
-  deleted archive shows up on the same tab with an **in trash** pill and a
+  deleted archive shows up on the same tab with an **in category** pill and a
   **Restore** button that moves it back into the queue (clearing the error
-  kind). Restore assumes the file is still in the trash; if it was removed
-  from there (by hand, say), the stale entry is dropped instead of failing
+  kind). Restore assumes the file is still in `protected_archives`; if it was
+  removed from there (by hand, say), the stale entry is dropped instead of failing
   forever. Delete/Restore can be requested while a task is running: the move
   is queued in memory, shown as **pending**, and executed when the current
   archive finishes. A restart discards the queue. A multi-volume set is
@@ -945,6 +989,7 @@ src/
   log.ts           DB-backed logger + tail/read helpers
   rclone.ts        rclone command wrapper
   archive.ts       name/path helpers, archive content filters, isSupported
+  appdir.ts        app-dir parsing and category path helpers
   engine.ts        the extract loop, run state, resume
   ui.ts            HTML layout + escaping
   views.ts         UI fragment builders (run controls, Configuration form)
@@ -986,6 +1031,8 @@ GET  /dashboard/controls   run controls         (auth)
 GET  /dashboard/queue      paginated queue page (auth)
 GET  /logs/fragment        incremental log tail  (auth)
 GET  /errors/fragment      error rows           (auth)
+GET  /awaiting-review      pending review decisions (auth)
+POST /awaiting-review/:id/accept  /awaiting-review/:id/reject  (auth)
 GET  /logs/archives-fragment                    (auth, per-run archive rows for the Archives tab)
 GET  /download/run/:id/all                       (auth, run log + errors + every archive log as one .txt)
 POST /run/start  /run/stop  /run/skip  /run/queue-toggle  (auth)

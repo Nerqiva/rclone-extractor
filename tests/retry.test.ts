@@ -67,6 +67,7 @@ const stubScript = (label: string, log: string) => `#!/bin/sh
 M="${markDir}"
 echo "${label} $*" >> "${log}"
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$*" in
     *Rclone-Extractor-tmp*) cat "$M/list_out" 2>/dev/null; exit 0 ;;
@@ -139,6 +140,7 @@ beforeAll(async () => {
   setSetting = db.setSetting;
   await db.initDb();
   await setSetting("scan_root", join(base, "scan"));
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
@@ -338,6 +340,7 @@ import { readAll } from "./src/log";
 import { runEngine, engineState } from "./src/engine";
 await initDb();
 await setSetting("scan_root", process.env.SCAN_ROOT);
+await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
 await setSetting("min_archive_size", "0");
 await setSetting("max_archive_size", "0");
 await setSetting("retry_cooldown_seconds", "60");

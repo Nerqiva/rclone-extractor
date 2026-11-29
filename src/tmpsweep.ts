@@ -1,10 +1,6 @@
 import { getSetting } from "./db";
-import {
-  parseTmpDir,
-  TMP_DIR,
-  type TmpDirSpec,
-} from "./tmpdir";
-import { parseTrashDir, TRASH, type TrashDirSpec } from "./archive";
+import { parseTmpDir, tmp_dir, type TmpDirSpec } from "./tmpdir";
+import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "./appdir";
 
 export type TmpDirSettings = {
   scanRoot: string;
@@ -13,18 +9,17 @@ export type TmpDirSettings = {
 };
 
 export async function loadTmpDirSettings(
-  trashDir?: TrashDirSpec,
+  appDir?: AppDirSpec,
   settings?: Record<string, string>,
 ): Promise<TmpDirSettings> {
   const scanRoot = settings?.["scan_root"] ?? ((await getSetting("scan_root", "")) ?? "");
-  const trash =
-    trashDir ??
-    parseTrashDir(settings?.["trash_dir"] ?? "") ??
-    parseTrashDir((await getSetting("trash_dir", TRASH)) ?? TRASH) ??
-    parseTrashDir(TRASH)!;
-  const raw = (settings?.["tmp_dir"] ?? ((await getSetting("tmp_dir", TMP_DIR)) ?? TMP_DIR)).trim();
+  const rawAppDir =
+    settings?.[app_dir_setting_key] ??
+    ((await getSetting(app_dir_setting_key, "")) ?? "");
+  const app = appDir ?? parseAppDir(rawAppDir);
+  const raw = (settings?.["tmp_dir"] ?? ((await getSetting("tmp_dir", tmp_dir)) ?? tmp_dir)).trim();
   const spec = raw
-    ? parseTmpDir(raw, scanRoot, trash)
-    : { kind: "relative" as const, value: TMP_DIR };
+    ? parseTmpDir(raw, scanRoot, app)
+    : { kind: "relative" as const, value: tmp_dir };
   return { scanRoot, spec, raw };
 }

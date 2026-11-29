@@ -76,6 +76,7 @@ to `main`.
   lines still succeed. `tests/rclonex-result.test.ts` covers both cases.
 
 ### Changed
+- **Processed archives are sorted into categories under `rclone_extractor_app_dir`.** The `trash_dir` setting and its run column are renamed, with no default. A local app dir must start with `/` and a remote one must be `name:path`; relative values are rejected. Runs abort with `app_dir_not_configured` until it is set. Successful archives go to `complete_extraction`, accepted partial extractions to `partial_extraction`, and failures to `failed_archives/corrupted_archives` or `failed_archives/other`. Skipped archives move into `protected_archives`, `website_dumps`, `torrent_dumps`, `tiny_files` or `failed_archives/other` by reason, and a missing source records `source_missing` without a move. Every destination keeps the path relative to `scan_root`, and the whole app dir is excluded from scanning when it sits inside `scan_root`. Extractions with at least 95% extracted and at most 5% failed go to `awaiting_review` without blocking the worker. `GET /awaiting-review` lists them; `POST /awaiting-review/:id/accept` and `/reject` apply a decision without re-extraction and record it in history, with pending decisions applied before new work. The move phase is labelled **Moving to category**.
 - **RcloneX documentation matches upstream.** The archive buffer help now
   explains ranged reads, the cost of `0`, and the 7-Zip 26.06 dictionary
   guidance of 64 MiB, 128 MiB and 512 MiB. The fork section explains what
@@ -212,6 +213,9 @@ to `main`.
   `tests/asset.test.ts`.
 
 ### Fixed
+- **Archive downloads follow archives into their categories.** Failed, skipped, deleted and reviewed archives now download from their category path under `rclone_extractor_app_dir`, with a fallback to the scan root when a move did not complete. `tests/download.test.ts` covers a failed archive.
+- **A failed promote on accept is reported.** If the preserved extraction tree cannot be moved, the decision is recorded as `failed` with error kind `promote` and the archive and review data stay in place instead of being reported as done.
+- **A decision being applied is not stolen by a concurrent run start.** Recovery only resets claims older than two minutes, so a fresh in-flight apply is not re-claimed. `tests/db.test.ts` covers stale and fresh claims.
 - **Skip archive now halts the current extraction.** Killing rclonex could leave
   its output pipes open through a background child, so the engine waited for
   that child before applying the skip. Killed commands now close their output

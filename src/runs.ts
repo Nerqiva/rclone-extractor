@@ -1,9 +1,9 @@
 import { store } from "./db";
 
-export const STALE_MS = 10 * 60 * 1000;
+export const stale_ms = 10 * 60 * 1000;
 
 export async function liveRunIds(): Promise<Set<number>> {
-  const cutoff = new Date(Date.now() - STALE_MS).toISOString();
+  const cutoff = new Date(Date.now() - stale_ms).toISOString();
   const rows = await store.query<{ id: number | string }>(
     "SELECT id FROM runs WHERE finished_at IS NULL AND COALESCE(last_touch_at, started_at) >= ?",
     [cutoff],

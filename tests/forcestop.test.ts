@@ -16,6 +16,7 @@ test("force stop kills the in-flight extract and re-queues the archive", () => {
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   echo "./big.zip;50000"
   exit 0
@@ -38,6 +39,7 @@ import { initDb, store, setSetting } from "./src/db";
 import { runEngine, engineState, forceStopEngine } from "./src/engine";
 await initDb();
 await setSetting("scan_root", process.env.SCAN_ROOT);
+await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
 await setSetting("remote_flags", "");
 await setSetting("cancel", "0");
 const engine = runEngine();

@@ -3,13 +3,6 @@ import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, existsSync, rmSync, r
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/**
- * Post-extraction inspection for rclonex-handled archives: after extraction,
- * the engine lists the extracted tree and skips website dumps and torrent
- * collections (purging the extracted data, keeping the archive in place).
- * Everything else continues as a normal extraction.
- */
-
 let db:
   | typeof import("../src/db")
   | null = null;
@@ -43,6 +36,7 @@ beforeAll(async () => {
   const rcloneScript = `#!/bin/sh
 echo "rclone $*" >> "${rcloneLog}"
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   case "$2" in
     *Rclone-Extractor-tmp*)
@@ -68,6 +62,7 @@ exit 0
   const rclonexScript = `#!/bin/sh
 echo "rclonex $*" >> "${rclonexLog}"
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 exit 0
 `;
   writeFileSync(join(binDir, "rclone"), rcloneScript, { mode: 0o755 });
@@ -81,6 +76,7 @@ exit 0
   await db.initDb();
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
@@ -94,7 +90,7 @@ afterEach(() => {
   engineState.running = false;
 });
 
-test("website dumps and torrent collections are skipped after extraction; archives stay in place", async () => {
+test("website dumps and torrent collections move into their categories after extraction", async () => {
   resetLogs();
   await runEngine();
   const rows = await db!.store.query<{ path: string; status: string; error_kind: string | null }>(
@@ -108,13 +104,12 @@ test("website dumps and torrent collections are skipped after extraction; archiv
   expect(byPath.get("tor.rar")?.status).toBe("skipped");
   expect(byPath.get("tor.rar")?.errorKind).toBe("torrent");
 
-  // The skipped archives were extracted, then the tree was purged, and the
-  // archives were never moved to trash.
   const rxLog = readLog(rclonexLog);
   expect(rxLog).toContain("site.rar");
   const log = readLog(rcloneLog);
-  expect(log).toContain("purge");
-  expect(log).not.toMatch(/moveto[^\n]*site\.rar/);
-  expect(log).not.toMatch(/moveto[^\n]*tor\.rar/);
-  expect(log).toMatch(/moveto[^\n]*normal\.rar/);
+  expect(log).toContain("/rclone-extractor-app/website_dumps/site.rar");
+  expect(log).toContain("/rclone-extractor-app/website_dumps/site");
+  expect(log).toContain("/rclone-extractor-app/torrent_dumps/tor.rar");
+  expect(log).toContain("/rclone-extractor-app/torrent_dumps/tor");
+  expect(log).toContain("/rclone-extractor-app/complete_extraction/normal.rar");
 }, 10_000);

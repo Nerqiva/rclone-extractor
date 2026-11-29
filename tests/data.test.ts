@@ -3,8 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Backup export/import round-trip coverage. Runs against an isolated
-// DATA_DIR like the other integration tests.
+
+
 let db: typeof import("../src/db");
 let app: import("hono").Hono;
 
@@ -55,7 +55,6 @@ test("export -> wipe -> import restores rows with the same ids", async () => {
   expect(backup.logs).toBeUndefined();
   expect(backup.log_lines.some((l: any) => l.ref_id === 101)).toBe(true);
 
-  // Wipe everything and restore from the backup.
   await db.store.run("DELETE FROM log_lines");
   await db.store.run("DELETE FROM runs");
   await db.store.run("DELETE FROM archives");
@@ -93,11 +92,11 @@ test("re-importing the same backup does not duplicate log_lines", async () => {
 });
 
 test("importing a secret-less backup does not wipe stored rclone_conf", async () => {
-  await db.setSetting("rclone_conf", "UEVyLfM8c="); // any value; encrypted at rest
-  const backup = await exportBackup(false); // secrets blanked
+  await db.setSetting("rclone_conf", "UEVyLfM8c=");
+  const backup = await exportBackup(false);
   expect(backup.settings.rclone_conf).toBe("");
 
-  await db.setSetting("rclone_conf", "UEVyLfM8b="); // sentinel: set to a second value
+  await db.setSetting("rclone_conf", "UEVyLfM8b=");
   const form = new FormData();
   form.append("archive", new File([JSON.stringify(backup)], "backup.json", { type: "application/json" }));
   const res = await jsonRequest("/import", form);
@@ -108,7 +107,7 @@ test("importing a secret-less backup does not wipe stored rclone_conf", async ()
 
 test("backups written by older versions (with logs and seq) still import", async () => {
   const backup = await exportBackup();
-  // Simulate a pre-cleanup backup: logs table dump + seq on log lines.
+
   const legacy = {
     ...backup,
     logs: [{ archive_id: 101, kind: "extract", rel_path: "archive-101-extract.log" }],
@@ -183,4 +182,52 @@ test("a secret-bearing backup restores a multi-line rclone_conf unchanged", asyn
   const body = (await res.json()) as { ok: boolean; message?: string };
   expect(body.ok).toBe(true);
   expect(await db.getSetting("rclone_conf")).toBe(conf);
+});
+
+test("review metadata and the pinned app dir survive a backup round trip", async () => {
+  const ts = new Date().toISOString();
+  const id = 301;
+  const runId = 302;
+  const reviewDataPath = "app/awaiting_review/302/301/review";
+  await db.store.run(
+    "INSERT OR REPLACE INTO archives(id, path, size, status, error_kind, created_at, updated_at, last_run_id, review_state, review_decision, review_decided_at, files_total, files_extracted, files_failed, review_data_path) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [id, "backup-test/review.zip", 9, "done", null, ts, ts, runId, "applied", "accept", ts, 9, 8, 1, reviewDataPath],
+  );
+  await db.store.run(
+    "INSERT OR REPLACE INTO runs(id, started_at, rclone_extractor_app_dir) VALUES(?, ?, ?)",
+    [runId, ts, "/srv/app"],
+  );
+
+  const backup = await exportBackup();
+  await db.store.run("DELETE FROM archives WHERE id = ?", [id]);
+  await db.store.run("DELETE FROM runs WHERE id = ?", [runId]);
+  const form = new FormData();
+  form.append("archive", new File([JSON.stringify(backup)], "backup.json", { type: "application/json" }));
+  const res = await jsonRequest("/import", form);
+  expect(((await res.json()) as { ok: boolean }).ok).toBe(true);
+
+  const archive = await db.store.get1<{
+    review_state: string;
+    review_decision: string | null;
+    review_decided_at: string | null;
+    files_total: number;
+    files_extracted: number;
+    files_failed: number;
+    review_data_path: string;
+  }>(
+    "SELECT review_state, review_decision, review_decided_at, files_total, files_extracted, files_failed, review_data_path FROM archives WHERE id = ?",
+    [id],
+  );
+  expect(archive?.review_state).toBe("applied");
+  expect(archive?.review_decision).toBe("accept");
+  expect(archive?.review_decided_at).toBe(ts);
+  expect(archive?.files_total).toBe(9);
+  expect(archive?.files_extracted).toBe(8);
+  expect(archive?.files_failed).toBe(1);
+  expect(archive?.review_data_path).toBe(reviewDataPath);
+  const run = await db.store.get1<{ rclone_extractor_app_dir: string | null }>(
+    "SELECT rclone_extractor_app_dir FROM runs WHERE id = ?",
+    [runId],
+  );
+  expect(run?.rclone_extractor_app_dir).toBe("/srv/app");
 });

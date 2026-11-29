@@ -18,7 +18,7 @@ mkdirSync(binDir, { recursive: true });
 mkdirSync(mockDir, { recursive: true });
 writeFileSync(fixturePath, fixture);
 
-// Mock rclone: stat/cat back a fixed fixture; lsl reports trash absent only
+// Mock rclone: stat/cat back a fixed fixture; lsl reports the category copy absent only
 // when the test drops a marker, and the original path absent by default.
 const script = `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
@@ -40,9 +40,9 @@ case "$1" in
     exit 0 ;;
   lsl)
     case "$2" in
-      *trash*)
-        if [ -f "${mockDir}/trash_absent" ]; then exit 3; fi
-        echo "trashentry"; exit 0 ;;
+      *protected_archives*)
+        if [ -f "${mockDir}/category_absent" ]; then exit 3; fi
+        echo "categoryentry"; exit 0 ;;
       *)
         if [ -f "${mockDir}/orig_present" ]; then echo "orig"; exit 0; fi
         exit 3 ;;
@@ -73,7 +73,7 @@ beforeAll(async () => {
   store = db.store;
   await db.initDb();
   await db.setSetting("scan_root", join(base, "scan"));
-  await db.setSetting("trash_dir", "trash");
+  await db.setSetting("rclone_extractor_app_dir", join(base, "scan", "app"));
   await db.setSetting("reuse_scan", "0");
 
   engineState = (await import("../src/engine")).engineState;
@@ -102,7 +102,7 @@ beforeEach(async () => {
   await store.run("DELETE FROM archives");
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM runs");
-  rmSync(join(mockDir, "trash_absent"), { force: true });
+  rmSync(join(mockDir, "category_absent"), { force: true });
   rmSync(join(mockDir, "orig_present"), { force: true });
   rmSync(moveLog, { force: true });
   engineState.running = false;
@@ -167,7 +167,7 @@ test("Skip archive: in-flight card renders a skip bound to that queue id", async
   expect(html).toContain('hx-post="/run/skip"');
   expect(html).toContain(`hx-vals='{"target":"archive","id":"41"}'`);
 
-  engineState.jobs = new Map([[41, job(41, "Moving to trash")]]);
+  engineState.jobs = new Map([[41, job(41, "Moving to category")]]);
   expect(await progressPanel()).not.toContain("Skip archive");
 });
 
@@ -328,7 +328,7 @@ test("Copy all errors: button targets the failure cards that hold the copied fie
 });
 
 // 6. Delete
-test("Delete: password card posts a confirmed delete and the route moves the file to trash", async () => {
+test("Delete: password card posts a confirmed delete and the route moves the file to its category", async () => {
   const id = await insertArchive({
     path: "protected/delete.rar",
     status: "skipped",
@@ -336,14 +336,14 @@ test("Delete: password card posts a confirmed delete and the route moves the fil
   });
   const html = renderPasswordList(await readPasswordRows());
   expect(html).toContain(`hx-post="/archives/${id}/delete"`);
-  expect(html).toContain('data-confirm="Move this archive to the trash folder?|Delete"');
-  expect(html).toContain('aria-label="Delete delete.rar (move to trash)"');
+  expect(html).toContain('data-confirm="Move this archive to its category?|Delete"');
+  expect(html).toContain('aria-label="Delete delete.rar (move to category)"');
   expect(html).toContain(">Delete</button>");
 
-  writeFileSync(join(mockDir, "trash_absent"), "");
+  writeFileSync(join(mockDir, "category_absent"), "");
   const res = await app.request(`/archives/${id}/delete`, { method: "POST" });
   expect(res.status).toBe(200);
-  expect(res.headers.get("HX-Trigger")).toContain("Moved to trash");
+  expect(res.headers.get("HX-Trigger")).toContain("Moved to its category");
   const row = await store.get1<{ status: string; error_kind: string | null }>(
     "SELECT status, error_kind FROM archives WHERE id = ?",
     [id],
@@ -355,7 +355,7 @@ test("Delete: password card posts a confirmed delete and the route moves the fil
 });
 
 // 7. Restore
-test("Restore: in-trash card posts restore and the route requeues the archive", async () => {
+test("Restore: in-category card posts restore and the route requeues the archive", async () => {
   const id = await insertArchive({
     path: "protected/restore.rar",
     status: "deleted",

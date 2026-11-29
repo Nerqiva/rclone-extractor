@@ -6,12 +6,15 @@ import {
   isSupported,
   isArchiveVolumePart,
   isSafeRel,
-  trashArchivePath,
   archiveIncludePatterns,
-  isAbsoluteRemotePath,
-  type TrashDirSpec,
 } from "./archive";
-import { type SweepResult, TMP_RUN_DIR_RE, RESUME_DIR } from "./tmpdir";
+import {
+  isFullPath,
+  categoryPath,
+  type AppDirSpec,
+  type Category,
+} from "./appdir";
+import { type SweepResult, tmp_run_dir_re, resume_dir } from "./tmpdir";
 import {
   RCLONE_CONF,
   RCLONE_CONF_PATH,
@@ -22,7 +25,7 @@ import {
   DATA_DIR,
 } from "./config";
 import { normalizeRcloneConf } from "./rcloneconf";
-import { EXTRA_FLAG_FIELDS, extraFlagKey, parseExtraFlags } from "./extraflags";
+import { extra_flag_fields, extraFlagKey, parseExtraFlags } from "./extraflags";
 import { insertLogLines, commandMarker } from "./log";
 import type { Logger } from "./log";
 
@@ -186,7 +189,7 @@ export type ExtractStats = {
   etaText: string;
 };
 
-const SIZE_UNITS: Record<string, number> = {
+const size_units: Record<string, number> = {
   b: 1,
   kib: 1024,
   mib: 1024 ** 2,
@@ -199,7 +202,7 @@ const SIZE_UNITS: Record<string, number> = {
 function sizeToBytes(value: string, unit: string): number {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
-  return n * (SIZE_UNITS[unit.toLowerCase()] ?? 1);
+  return n * (size_units[unit.toLowerCase()] ?? 1);
 }
 
 /**
@@ -253,7 +256,7 @@ function quoteArg(arg: string): string {
   return `'${arg.replace(/'/g, "'\\''")}'`;
 }
 
-const SENSITIVE_FLAG = /(pass|secret|token|credential|api[-_]?key|access[-_]?key)/i;
+const sensitive_flag = /(pass|secret|token|credential|api[-_]?key|access[-_]?key)/i;
 
 const activeProcs = new Set<Bun.Subprocess>();
 const downloadProcs = new Set<Bun.Subprocess>();
@@ -314,7 +317,7 @@ export function redactArgs(args: string[]): string[] {
     }
     const eq = arg.indexOf("=");
     const name = eq === -1 ? arg : arg.slice(0, eq);
-    if (!SENSITIVE_FLAG.test(name)) {
+    if (!sensitive_flag.test(name)) {
       out.push(arg);
       continue;
     }
@@ -624,7 +627,7 @@ export class Rclone {
       throw new Error("scan_root is not configured");
     }
     const extra: Record<string, string[]> = {};
-    for (const field of EXTRA_FLAG_FIELDS) {
+    for (const field of extra_flag_fields) {
       extra[field.key] = parseExtraFlags(cfg[field.key] ?? "");
     }
 
@@ -662,9 +665,9 @@ export class Rclone {
     return command;
   }
 
-  /** Absolute paths (and `remote:` paths) are used as-is; relative ones are resolved against the scan root. */
   private fullPath(p: string): string {
-    return isAbsoluteRemotePath(p) ? p : `${this.root}/${p}`;
+    if (!isFullPath(p)) throw new Error(`not a full rclone path: ${JSON.stringify(p)}`);
+    return p;
   }
 
   async list(
@@ -1144,11 +1147,6 @@ export class Rclone {
       .filter(Boolean);
   }
 
-  /**
-   * Delete stale app-owned entries (`run_<digits>` run dirs) inside the
-   * temp root. Anything else (other runs' dirs, user data) is left
-   * untouched. Returns what was purged.
-   */
   async purgeStaleTemp(
     tmpRoot: string,
     keepRunIds: Set<number> = new Set(),
@@ -1156,7 +1154,7 @@ export class Rclone {
     const tops = await this.listTopDirs(tmpRoot);
     const result: SweepResult = { purged: [], skipped: [], failed: [] };
     for (const name of tops) {
-      const match = TMP_RUN_DIR_RE.exec(name);
+      const match = tmp_run_dir_re.exec(name);
       if (!match) {
         result.skipped.push(name);
         continue;
@@ -1172,12 +1170,8 @@ export class Rclone {
     return result;
   }
 
-  /**
-   * Delete resume data whose archive is no longer eligible for a retry.
-   * `keep` holds the archive ids whose extracted files must survive.
-   */
   async purgeStaleResume(tmpRoot: string, keep: Set<number>): Promise<SweepResult> {
-    const root = `${tmpRoot}/${RESUME_DIR}`;
+    const root = `${tmpRoot}/${resume_dir}`;
     const tops = await this.listTopDirs(root);
     const result: SweepResult = { purged: [], skipped: [], failed: [] };
     for (const name of tops) {
@@ -1192,23 +1186,24 @@ export class Rclone {
     return result;
   }
 
-  /**
-   * Move every path in `rels` into the trash dir. Paths are moved one by one
-   * so each volume of a set keeps its own name; any failure fails the set.
-   */
-  async trash(
+  async moveToCategory(
     rels: string[],
-    trashDir: TrashDirSpec,
+    spec: AppDirSpec,
+    category: Category,
     ref: RcloneRef,
     onStats?: (stats: ExtractStats) => void,
   ): Promise<Outcome> {
     const result: Outcome = { code: 0, tail: [], stderr: "", command: "" };
+    const moved: { src: string; dest: string }[] = [];
     for (const rel of rels) {
+      assertSafeRel(rel);
+      const src = `${this.root}/${rel}`;
+      const dest = categoryPath(spec, category, rel);
       const res = await this.streamTransfer(
         [
           "moveto",
-          `${this.root}/${rel}`,
-          trashArchivePath(trashDir, rel, this.root),
+          src,
+          dest,
           "--stats",
           "1s",
           "--stats-one-line",
@@ -1219,7 +1214,17 @@ export class Rclone {
         onStats,
         this.extraArgs("moveto"),
       );
-      if (res.code !== 0) result.code = res.code;
+      if (res.code !== 0) {
+        result.code = res.code;
+        for (const done of [...moved].reverse()) {
+          await this.moveToPath(done.dest, done.src, ref);
+        }
+        result.tail.push(...res.tail);
+        result.stderr += res.stderr;
+        result.command += `${result.command ? "\n" : ""}${res.command}`;
+        return result;
+      }
+      moved.push({ src, dest });
       result.tail.push(...res.tail);
       result.stderr += res.stderr;
       result.command += `${result.command ? "\n" : ""}${res.command}`;
@@ -1227,18 +1232,11 @@ export class Rclone {
     return result;
   }
 
-  /**
-   * True when `root/<rel>` exists and is non-empty, false when lsl confirms
-   * it is absent, null when the probe itself failed. Rclone uses exit 3 for
-   * DirNotFound and 4 for FileNotFound; other non-zero exits are failures.
-   * Callers that would drop data must check for `false`, not a falsy value.
-   */
   async existsPath(rel: string): Promise<boolean | null> {
     assertSafeRel(rel);
     return this.probeExists(`${this.root}/${rel}`);
   }
 
-  /** Same probe for a full rclone path (used when trash lives outside the root). */
   async existsFullPath(path: string): Promise<boolean | null> {
     return this.probeExists(path);
   }
@@ -1264,12 +1262,6 @@ export class Rclone {
     return out.trim().length > 0;
   }
 
-  /**
-   * Move `root/<srcRel>` to `root/<dstRel>` for webapp actions (delete to
-   * trash, restore from trash). Overwrites the destination if one exists;
-   * the caller can check `existsPath` first to refuse instead. Logs raw
-   * binary output to the archive's log.
-   */
   async moveToRel(srcRel: string, dstRel: string, ref: RcloneRef): Promise<Outcome> {
     assertSafeRel(srcRel);
     assertSafeRel(dstRel);
@@ -1307,7 +1299,6 @@ export class Rclone {
     return this.openCatFull(`${this.root}/${rel}`, range);
   }
 
-  /** Same stream for a full rclone path (used for trashed archives). */
   async openCatFull(
     path: string,
     range?: { offset: number; count: number },

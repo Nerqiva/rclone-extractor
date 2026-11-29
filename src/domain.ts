@@ -11,7 +11,7 @@ export function dirOfRel(path: string): string {
   return i === -1 ? "" : path.slice(0, i);
 }
 
-const STAGE_LABEL: Record<string, string> = {
+const stage_label: Record<string, string> = {
   idle: "Idle",
   listing: "Listing archives",
   queueing: "Building queue",
@@ -23,7 +23,7 @@ const STAGE_LABEL: Record<string, string> = {
 };
 
 export function stageLabel(stage: string): string {
-  return STAGE_LABEL[stage] ?? stage;
+  return stage_label[stage] ?? stage;
 }
 
 export function stateClass(stage: string, running: boolean): string {

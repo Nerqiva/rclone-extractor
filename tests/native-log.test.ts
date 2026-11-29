@@ -40,6 +40,8 @@ if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
   echo "2026/11/23 10:00:00 ERROR: native binary wrong password"
   exit 1
 fi
+if [ "$1" = "lsl" ]; then echo "entry"; exit 0; fi
+if [ "$1" = "moveto" ]; then exit 0; fi
 exit 0
 `,
     { mode: 0o755 },
@@ -50,6 +52,7 @@ exit 0
   db = await import("../src/db");
   await db.initDb();
   await db.setSetting("scan_root", scanRoot);
+  await db.setSetting("rclone_extractor_app_dir", join(scanRoot, "app"));
   await db.setSetting("scan_cache_state", "incomplete");
   await db.setSetting("scan_cache_key", "");
   const eng = await import("../src/engine");

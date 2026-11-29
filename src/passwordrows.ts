@@ -45,18 +45,18 @@ export function renderPasswordList(rows: PasswordRow[]): string {
     .map((r) => {
       const id = Number(r.id);
       const name = baseNameOf(r.path) || r.path;
-      const inTrash = r.status === "deleted";
+      const inCategory = r.status === "deleted";
       const pending = engineState.deferredPasswordMoves.some((m) => m.id === id);
       const pillMarkup = pending
         ? pill("pending", "warn")
-        : inTrash
-          ? pill("in trash")
+        : inCategory
+          ? pill("in category")
           : pill("password", "warn");
       const idAttr = encodeURIComponent(String(id));
       const disabled = pending ? " disabled" : "";
-      const action = inTrash
+      const action = inCategory
         ? `<button class="btn small"${disabled} aria-label="Restore ${esc(name)}" hx-post="/archives/${idAttr}/restore" hx-target="#pw-list" hx-swap="outerHTML">Restore</button>`
-        : `<button class="btn small danger"${disabled} aria-label="Delete ${esc(name)} (move to trash)" hx-post="/archives/${idAttr}/delete" hx-target="#pw-list" hx-swap="outerHTML" data-confirm="Move this archive to the trash folder?|Delete">Delete</button>`;
+        : `<button class="btn small danger"${disabled} aria-label="Delete ${esc(name)} (move to category)" hx-post="/archives/${idAttr}/delete" hx-target="#pw-list" hx-swap="outerHTML" data-confirm="Move this archive to its category?|Delete">Delete</button>`;
       const actions = logActions({
         id: idAttr,
         name,

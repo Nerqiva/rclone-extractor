@@ -21,7 +21,7 @@ case "$1" in
   lsl)
     path="$2"
     case "$path" in
-      *trash*) if [ -f "${mockMarkers}/trash_exists" ]; then echo "100 2024-01-01 00:00:00 file"; exit 0; fi; exit 3 ;;
+      *protected_archives*) if [ -f "${mockMarkers}/category_exists" ]; then echo "100 2024-01-01 00:00:00 file"; exit 0; fi; exit 3 ;;
       *) if [ -f "${mockMarkers}/root_exists" ]; then echo "100 2024-01-01 00:00:00 file"; exit 0; fi; exit 3 ;;
     esac
     ;;
@@ -64,7 +64,7 @@ beforeAll(async () => {
   const scanRoot = join(process.env.DATA_DIR!, "scan");
   mkdirSync(scanRoot, { recursive: true });
   await setSetting("scan_root", scanRoot);
-  await setSetting("trash_dir", "trash"); // pin it; mock markers key off "trash"
+  await setSetting("rclone_extractor_app_dir", join(scanRoot, "app"));
   actions = (await import("../src/routes/actions")).actions;
   const app = new Hono();
   app.route("/", actions);
@@ -88,33 +88,33 @@ test("renderPasswordList shows empty state and both row states", async () => {
   expect(html).toContain("/archives/8/restore");
   expect(html).toContain("/download/archive-file/7");
   expect(html).toContain("password");
-  expect(html).toContain("in trash");
+  expect(html).toContain("in category");
   expect(html).toContain("Queue ID #7");
   expect(html).toContain("Queue ID #8");
 });
 
-test("delete moves the archive to trash and flips the row to deleted", async () => {
+test("delete moves the archive to its category and flips the row to deleted", async () => {
   const id = await insertPasswordArchive("some/protected.7z");
   const res = await actions.request(`/archives/${id}/delete`, { method: "POST" });
   expect(res.status).toBe(200);
   const html = await res.text();
-  expect(html).toContain("in trash");
+  expect(html).toContain("in category");
   const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id = ?", [id]);
   expect(row?.status).toBe("deleted");
   expect(existsSync(moveLog)).toBe(true);
 });
 
-test("delete refuses when the trash already contains the archive", async () => {
-  writeFileSync(join(mockMarkers, "trash_exists"), "");
+test("delete refuses when the category already contains the archive", async () => {
+  writeFileSync(join(mockMarkers, "category_exists"), "");
   try {
     const id = await insertPasswordArchive("dup/protected.7z");
     const res = await actions.request(`/archives/${id}/delete`, { method: "POST" });
-    expect(res.headers.get("HX-Trigger")).toContain("trash already contains");
+    expect(res.headers.get("HX-Trigger")).toContain("already contains");
     const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id = ?", [id]);
     expect(row?.status).toBe("skipped");
   } finally {
     const { rmSync } = await import("node:fs");
-    rmSync(join(mockMarkers, "trash_exists"), { force: true });
+    rmSync(join(mockMarkers, "category_exists"), { force: true });
   }
 });
 
@@ -133,7 +133,7 @@ test("delete is queued while a task is running and applied on drain", async () =
 });
 
 test("restore is queued while a task is running and applied on drain", async () => {
-  writeFileSync(join(mockMarkers, "trash_exists"), "");
+  writeFileSync(join(mockMarkers, "category_exists"), "");
   try {
     engineState.running = true;
     const id = await insertPasswordArchive("livequeued/protected.rar", "deleted");
@@ -150,7 +150,7 @@ test("restore is queued while a task is running and applied on drain", async () 
     expect(row?.error_kind).toBeNull();
   } finally {
     const { rmSync } = await import("node:fs");
-    rmSync(join(mockMarkers, "trash_exists"), { force: true });
+    rmSync(join(mockMarkers, "category_exists"), { force: true });
   }
 });
 
@@ -196,8 +196,8 @@ test("renderPasswordList marks a pending row and disables its action button", as
 });
 
 test("restore moves the archive back and re-queues it", async () => {
-  // The trash copy (the restore source) must exist.
-  writeFileSync(join(mockMarkers, "trash_exists"), "");
+  // The category copy (the restore source) must exist.
+  writeFileSync(join(mockMarkers, "category_exists"), "");
   try {
     const id = await insertPasswordArchive("restore/protected.rar", "deleted");
     const res = await actions.request(`/archives/${id}/restore`, { method: "POST" });
@@ -210,23 +210,23 @@ test("restore moves the archive back and re-queues it", async () => {
     expect(row?.error_kind).toBeNull();
   } finally {
     const { rmSync } = await import("node:fs");
-    rmSync(join(mockMarkers, "trash_exists"), { force: true });
+    rmSync(join(mockMarkers, "category_exists"), { force: true });
   }
 });
 
-test("restore drops the entry when the trash copy is gone", async () => {
-  // No trash_exists marker: the file vanished from the trash (removed by
+test("restore drops the entry when the category copy is gone", async () => {
+  // No category_exists marker: the file vanished from its category (removed by
   // hand, say). Restore must clean up the stale row, not fail forever.
   const id = await insertPasswordArchive("gone/protected.rar", "deleted");
   const res = await actions.request(`/archives/${id}/restore`, { method: "POST" });
-  expect(res.headers.get("HX-Trigger")).toContain("no longer in the trash");
+  expect(res.headers.get("HX-Trigger")).toContain("no longer in");
   const row = await store.get1<{ id: number }>("SELECT id FROM archives WHERE id = ?", [id]);
   expect(row).toBeFalsy();
 });
 
 test("restore refuses when a file now exists at the original path", async () => {
   writeFileSync(join(mockMarkers, "root_exists"), "");
-  writeFileSync(join(mockMarkers, "trash_exists"), ""); // trash copy (source) exists
+  writeFileSync(join(mockMarkers, "category_exists"), "");
   try {
     const id = await insertPasswordArchive("back/protected.rar", "deleted");
     const res = await actions.request(`/archives/${id}/restore`, { method: "POST" });
@@ -236,12 +236,12 @@ test("restore refuses when a file now exists at the original path", async () => 
   } finally {
     const { rmSync } = await import("node:fs");
     rmSync(join(mockMarkers, "root_exists"), { force: true });
-    rmSync(join(mockMarkers, "trash_exists"), { force: true });
+    rmSync(join(mockMarkers, "category_exists"), { force: true });
   }
 });
 
 test("errors page rows exclude password archives", async () => {
-  await setSetting("trash_dir", "trash");
+  await setSetting("rclone_extractor_app_dir", join(process.env.DATA_DIR!, "scan", "app"));
   await insertPasswordArchive("hidden/protected.7z");
   const { readErrorRows } = await import("../src/errorrows");
   const rows = await readErrorRows(store);

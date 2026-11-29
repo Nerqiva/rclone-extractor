@@ -31,6 +31,7 @@ beforeAll(async () => {
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then
   echo "./big.zip;5000000"
   echo "./small.zip;100000"
@@ -54,6 +55,7 @@ exit 0
   await db.initDb();
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   // 1 MB limit: small.zip (100 KB) passes, big.zip (5 MB) is ignored.
   await setSetting("max_archive_size", String(MB));

@@ -30,6 +30,7 @@ beforeAll(async () => {
     join(binDir, "rclone"),
     `#!/bin/sh
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
 if [ "$1" = "lsf" ]; then echo './rerun.zip;100000'; exit 0; fi
 if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
   echo "native marker: $RCLONE_STUB_MARKER"
@@ -47,6 +48,7 @@ exit 0
   store = db.store;
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
+  await setSetting("rclone_extractor_app_dir", "/rclone-extractor-app");
   await setSetting("remote_flags", "");
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");

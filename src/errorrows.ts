@@ -1,7 +1,7 @@
 import { esc } from "./ui";
 import { capNotice, emptyState, logActions, pill, stageBadge } from "./cardui";
 import { baseNameOf } from "./domain";
-import { COMMAND_SEPARATOR, stageOf } from "./log";
+import { command_separator, stageOf } from "./log";
 
 export interface ErrorRow {
   id: number | string;
@@ -11,20 +11,20 @@ export interface ErrorRow {
   stage: string;
 }
 
-const APP_LINE = /^(?:skipped \(|killed:|recovered:|archive error:|listing failed|command failed with exit|post-extraction listing failed)/;
+const app_line = /^(?:skipped \(|killed:|recovered:|archive error:|listing failed|command failed with exit|post-extraction listing failed)/;
 
 // The error kind names the phase that failed; use it to find that command's
 // output even when a later cleanup command also wrote lines to the log.
-const KIND_COMMAND: Record<string, RegExp> = {
+const kind_command: Record<string, RegExp> = {
   extract: /\sarchive extract\b/,
   promote: /\smove\b/,
-  trash: /\smoveto\b/,
+  other: /\smoveto\b/,
   unreadable: /\sarchive list\b/,
 };
 
 // Skips are recorded with an error_kind too, but they need no action. Keep
 // them out of the failure cards so the Errors page is a work queue.
-const INFO_KINDS = new Set([
+const info_kinds = new Set([
   "empty",
   "torrent",
   "website",
@@ -34,10 +34,10 @@ const INFO_KINDS = new Set([
 ]);
 
 function isInformationalKind(kind: string): boolean {
-  return INFO_KINDS.has(kind);
+  return info_kinds.has(kind);
 }
 
-const KIND_CLASS: Record<string, string> = {
+const kind_class: Record<string, string> = {
   password: "warn",
   empty: "info",
   torrent: "info",
@@ -47,7 +47,11 @@ const KIND_CLASS: Record<string, string> = {
   skip_requested: "info",
   extract: "err",
   promote: "err",
-  trash: "err",
+  other: "err",
+  source_missing: "err",
+  review_rejected: "err",
+  unsafe_path: "err",
+  app_dir_not_configured: "err",
   spawn: "err",
   interrupted: "warn",
   killed: "warn",
@@ -66,7 +70,7 @@ export function relativeTime(iso: string): string {
 }
 
 function errorCard(r: ErrorRow): string {
-  const cls = KIND_CLASS[r.error_kind] || "err";
+  const cls = kind_class[r.error_kind] || "err";
   const name = baseNameOf(r.path) || r.path;
   const idAttr = encodeURIComponent(String(r.id));
   const stage = r.stage ? stageBadge(r.stage) : "";
@@ -131,7 +135,7 @@ export async function readErrorRows(
   );
   const byId = new Map<number, string[]>();
   for (const entry of lines) {
-    if (APP_LINE.test(entry.line) || entry.line === COMMAND_SEPARATOR) continue;
+    if (app_line.test(entry.line) || entry.line === command_separator) continue;
     const id = Number(entry.ref_id);
     const kept = byId.get(id) ?? [];
     kept.push(entry.line);
@@ -152,7 +156,7 @@ export async function readErrorRows(
       };
     }
     const newestFirst = [...groups].reverse();
-    const wanted = KIND_COMMAND[r.error_kind];
+    const wanted = kind_command[r.error_kind];
     const group =
       (wanted ? newestFirst.find((g) => wanted.test(g.command)) : undefined) ??
       newestFirst.find((g) => g.output.length > 0) ??

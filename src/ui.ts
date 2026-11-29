@@ -6,12 +6,12 @@ import { join } from "node:path";
 // heuristic caching to the stylesheet/scripts, which once served a stale
 // pre-tooltip stylesheet next to fresh HTML. The release-bumped VERSION
 // changes the URL on every deploy; /public/* itself revalidates (server.ts).
-export const APP_VERSION = readFileSync(
+export const app_version = readFileSync(
   join(import.meta.dir, "..", "VERSION"),
   "utf8",
 ).trim();
 export function asset(name: string): string {
-  return `/public/${name}?v=${APP_VERSION}`;
+  return `/public/${name}?v=${app_version}`;
 }
 
 function sanitizeToast(message: string): string {
@@ -41,7 +41,7 @@ export function esc(s: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
-const TIME_FMT = new Intl.DateTimeFormat("en-GB", {
+const time_fmt = new Intl.DateTimeFormat("en-GB", {
   timeZone: APP_TZ,
   hour: "2-digit",
   minute: "2-digit",
@@ -49,7 +49,7 @@ const TIME_FMT = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 });
 
-const DATE_TIME_FMT = new Intl.DateTimeFormat("en-GB", {
+const date_time_fmt = new Intl.DateTimeFormat("en-GB", {
   timeZone: APP_TZ,
   day: "2-digit",
   month: "short",
@@ -64,7 +64,7 @@ const DATE_TIME_FMT = new Intl.DateTimeFormat("en-GB", {
 export function fmtDisplayTime(iso: string, withDate = false): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return "—";
-  return (withDate ? DATE_TIME_FMT : TIME_FMT).format(new Date(t));
+  return (withDate ? date_time_fmt : time_fmt).format(new Date(t));
 }
 
 let infoTipSeq = 0;
@@ -75,15 +75,15 @@ let infoTipSeq = 0;
  * toggles it (global script in layout()). `tip` is the full description shown
  * to mouse/touch users; `label` names the thing for screen readers.
  */
-const INFO_GLYPH =
+const info_glyph =
   '<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><circle cx="5" cy="5" r="4.5" fill="var(--muted)"/><path d="M5 2.7v3" fill="none" stroke="var(--bg)" stroke-width="1.5" stroke-linecap="round"/><circle cx="5" cy="7.6" r="0.85" fill="var(--bg)"/></svg>';
 
 export function info(tip: string, label: string): string {
   const id = `info-tip-${++infoTipSeq}`;
-  return `<span class="info-tip"><button type="button" class="info-i" aria-expanded="false" aria-describedby="${id}" aria-label="More info: ${esc(label)}">${INFO_GLYPH}</button><span class="info-tip-bubble" role="tooltip" id="${id}">${esc(tip)}</span></span>`;
+  return `<span class="info-tip"><button type="button" class="info-i" aria-expanded="false" aria-describedby="${id}" aria-label="More info: ${esc(label)}">${info_glyph}</button><span class="info-tip-bubble" role="tooltip" id="${id}">${esc(tip)}</span></span>`;
 }
 
-const MODALS = `<div class="modal-overlay" id="stop-modal" hidden role="dialog" aria-modal="true" aria-label="Stop">
+const modals = `<div class="modal-overlay" id="stop-modal" hidden role="dialog" aria-modal="true" aria-label="Stop">
   <div class="modal-card">
     <div class="modal-actions">
       <!-- hx-swap="none" swaps nothing but still runs the stop request and
@@ -111,7 +111,7 @@ const MODALS = `<div class="modal-overlay" id="stop-modal" hidden role="dialog" 
   </div>
 </div>`;
 
-const NAV: { href: string; label: string; key: string; icon: string }[] = [
+const nav: { href: string; label: string; key: string; icon: string }[] = [
   {
     href: "/",
     label: "Progress",
@@ -136,12 +136,18 @@ const NAV: { href: string; label: string; key: string; icon: string }[] = [
     key: "errors",
     icon: `<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>`,
   },
+  {
+    href: "/awaiting-review",
+    label: "Awaiting Review",
+    key: "awaiting-review",
+    icon: `<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>`,
+  },
 ];
 
-const BRAND_MARK = `<svg class="brand-mark" viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="14" fill="#242d40" stroke="#2e3a52" stroke-width="3"/><text x="31" y="44" text-anchor="middle" font-family="ui-monospace, JetBrains Mono, Menlo, monospace" font-weight="700" font-size="32"><tspan fill="#6f9bff">r</tspan><tspan fill="#cdd6f4">/</tspan></text></svg>`;
+const brand_mark = `<svg class="brand-mark" viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="14" fill="#242d40" stroke="#2e3a52" stroke-width="3"/><text x="31" y="44" text-anchor="middle" font-family="ui-monospace, JetBrains Mono, Menlo, monospace" font-weight="700" font-size="32"><tspan fill="#6f9bff">r</tspan><tspan fill="#cdd6f4">/</tspan></text></svg>`;
 
 function rail(active: string, csrf: string | null = null): string {
-  const links = NAV.map(
+  const links = nav.map(
     (n) => `<a class="nav-link${n.key === active ? " active" : ""}" href="${n.href}"${
       n.key === active ? ' aria-current="page"' : ""
     }><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${n.icon}</svg><span>${esc(n.label)}</span></a>`,
@@ -150,7 +156,7 @@ function rail(active: string, csrf: string | null = null): string {
     ? `<input type="hidden" name="csrf_token" value="${esc(csrf)}">`
     : "";
   return `<aside class="rail" id="rail">
-    <a class="brand" href="/" aria-label="rclone-extractor home">${BRAND_MARK}<span class="brand-word">rclone<span class="brand-slash">/</span>extractor</span></a>
+    <a class="brand" href="/" aria-label="rclone-extractor home">${brand_mark}<span class="brand-word">rclone<span class="brand-slash">/</span>extractor</span></a>
     <nav class="nav" aria-label="Main">${links}</nav>
     <div class="rail-foot">
       <div class="rail-status" data-rail-status="idle">
@@ -194,7 +200,7 @@ ${subtitle ? `<p class="page-subtitle">${esc(subtitle)}</p>` : ""}
 ${body}
 </main>
 <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
-${active !== "" ? MODALS : ""}
+${active !== "" ? modals : ""}
 </body>
 </html>`;
 }

@@ -1,35 +1,35 @@
 import { store } from "./db";
 import { esc, fmtDisplayTime } from "./ui";
 
-const DASHES = "-".repeat(72);
-const DASH_RE = /^-{40,}$/;
+const dashes = "-".repeat(72);
+const dash_re = /^-{40,}$/;
 
 export type LogScope = "run" | "archive";
 export type LogKind = "main" | "errors" | "extract";
 
-export const LOG_TAIL_LIMIT = 300;
+export const log_tail_limit = 300;
 
-export const LOG_EXPORT_LIMIT = 50_000;
+export const log_export_limit = 50_000;
 
 // HTML fragments render one element per entry, so they stay far below the
 // plain-text export cap. A full log is always one download away.
-export const LOG_FRAGMENT_LIMIT = 2_000;
+export const log_fragment_limit = 2_000;
 
 // Retention keeps a bounded history and removes at most one batch per boot.
-export const LOG_RETENTION_LIMIT = 100_000;
-export const LOG_PRUNE_BATCH = 5_000;
+export const log_retention_limit = 100_000;
+export const log_prune_batch = 5_000;
 
 /** Neutral delimiter written into archive logs before each command's output. */
-export const COMMAND_SEPARATOR = "---";
+export const command_separator = "---";
 
-export const STAGE_RE = /^\$ \[([^\]]+)\] /;
+export const stage_re = /^\$ \[([^\]]+)\] /;
 
 export function commandMarker(command: string, stage = ""): string[] {
-  return [COMMAND_SEPARATOR, `$ ${stage ? `[${stage}] ` : ""}${command}`];
+  return [command_separator, `$ ${stage ? `[${stage}] ` : ""}${command}`];
 }
 
 export function stageOf(line: string): string {
-  return line.match(STAGE_RE)?.[1] ?? "";
+  return line.match(stage_re)?.[1] ?? "";
 }
 
 export interface LogRef {
@@ -88,7 +88,7 @@ function renderLogEntries(rows: LogRow[]): RenderedEntry[] {
     const level = row.level || "";
     const line = row.line;
 
-    if (DASH_RE.test(line)) {
+    if (dash_re.test(line)) {
       if (!inDetail) {
         inDetail = true;
         detailLines = [];
@@ -181,9 +181,9 @@ export class Logger {
     // Detail blocks are rows, not one embedded-newline string: the folder
     // (renderLogEntries) needs each dash line of its own to collapse.
     this.write("ERROR", msg);
-    this.write(null, DASHES);
+    this.write(null, dashes);
     for (const l of detail.split(/\r?\n/)) this.write(null, l);
-    this.write(null, DASHES);
+    this.write(null, dashes);
   }
 
   flush(): Promise<void> {
@@ -263,10 +263,10 @@ export interface LogExport {
 export async function readAllExport(ref: LogRef): Promise<LogExport> {
   const rows = await store.query<LogRow>(
     "SELECT ts, level, line FROM log_lines WHERE scope=? AND ref_id=? AND kind=? ORDER BY id DESC LIMIT ?",
-    [ref.scope, ref.refId, ref.kind, LOG_EXPORT_LIMIT + 1],
+    [ref.scope, ref.refId, ref.kind, log_export_limit + 1],
   );
-  const truncated = rows.length > LOG_EXPORT_LIMIT;
-  if (truncated) rows.length = LOG_EXPORT_LIMIT;
+  const truncated = rows.length > log_export_limit;
+  if (truncated) rows.length = log_export_limit;
   rows.reverse();
   return { lines: rows.map(formatRow), truncated };
 }
@@ -283,8 +283,8 @@ export interface PruneOptions {
 
 /** Drop the oldest log lines in one bounded batch, never touching a live run. */
 export async function pruneOldLogs(options: PruneOptions = {}): Promise<number> {
-  const keep = options.keep ?? LOG_RETENTION_LIMIT;
-  const batch = options.batch ?? LOG_PRUNE_BATCH;
+  const keep = options.keep ?? log_retention_limit;
+  const batch = options.batch ?? log_prune_batch;
   if (!Number.isFinite(keep) || keep <= 0 || !Number.isFinite(batch) || batch <= 0) {
     return 0;
   }

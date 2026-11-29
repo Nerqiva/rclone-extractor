@@ -68,6 +68,8 @@ test("Progress page renders", async () => {
   expect(body).toContain('Show Queue (0)');
   expect(body).toContain('id="queuePanel"');
   expect(body).toContain('id="queuePanelBody"');
+  expect(body).toContain('href="/awaiting-review"');
+  expect(body).toContain(">Awaiting Review</span>");
   const panel = divBlock(body, "dashboard-panel");
   expect(panel).toContain('hx-get="/dashboard/fragment"');
   expect(panel).toContain('hx-swap="morphdom"');
@@ -129,6 +131,8 @@ test("Configuration page renders the sectioned plain-English form", async () => 
   }
   expect(body).toContain("Scan root");
   expect(body).toContain("scan_root"); // stored key stays visible
+  expect(body).toContain("App directory");
+  expect(body).toContain('name="rclone_extractor_app_dir"');
   expect(body).toContain('name="reuse_scan"');
   expect(body).toContain("Reuse stored listing");
   expect(body).toMatch(/name="concurrency"[^>]*step="1"/);
