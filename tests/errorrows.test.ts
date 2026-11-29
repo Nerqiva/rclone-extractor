@@ -71,7 +71,7 @@ test("failed archive cards download the archive file, not the log", async () => 
 test("informational skips are separated from failures", async () => {
   const now = new Date().toISOString();
   await store.run(
-    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at) VALUES('incoming/tiny.zip', 10, 'skipped', 'tiny', ?, ?)",
+    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at) VALUES('incoming/tiny.zip', 10, 'auto_skipped', 'tiny', ?, ?)",
     [now, now],
   );
   const html = renderCards(await readErrorRows(store));

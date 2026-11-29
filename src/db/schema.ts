@@ -29,6 +29,25 @@ CREATE TABLE IF NOT EXISTS scan_listing(
   captured_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS archive_listings(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scan_root TEXT NOT NULL UNIQUE,
+  prefix TEXT NOT NULL,
+  next_index INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS archive_listing_items(
+  archive_id TEXT PRIMARY KEY,
+  listing_id INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   started_at TEXT NOT NULL,
@@ -74,6 +93,11 @@ CREATE INDEX IF NOT EXISTS idx_archives_error
 CREATE INDEX IF NOT EXISTS idx_archives_last_run ON archives(last_run_id);
 
 CREATE INDEX IF NOT EXISTS idx_archives_status ON archives(status);
+
+CREATE INDEX IF NOT EXISTS idx_listing_items_listing
+  ON archive_listing_items(listing_id, path);
+
+CREATE INDEX IF NOT EXISTS idx_listings_updated ON archive_listings(updated_at);
 `;
 
 export const pg_schema = `
@@ -105,6 +129,25 @@ CREATE TABLE IF NOT EXISTS scan_listing(
   path TEXT PRIMARY KEY,
   size BIGINT NOT NULL,
   captured_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS archive_listings(
+  id BIGSERIAL PRIMARY KEY,
+  scan_root TEXT NOT NULL UNIQUE,
+  prefix TEXT NOT NULL,
+  next_index INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS archive_listing_items(
+  archive_id TEXT PRIMARY KEY,
+  listing_id BIGINT NOT NULL,
+  path TEXT NOT NULL,
+  size BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS runs(
@@ -152,6 +195,11 @@ CREATE INDEX IF NOT EXISTS idx_archives_error
 CREATE INDEX IF NOT EXISTS idx_archives_last_run ON archives(last_run_id);
 
 CREATE INDEX IF NOT EXISTS idx_archives_status ON archives(status);
+
+CREATE INDEX IF NOT EXISTS idx_listing_items_listing
+  ON archive_listing_items(listing_id, path);
+
+CREATE INDEX IF NOT EXISTS idx_listings_updated ON archive_listings(updated_at);
 `;
 
 export function splitSchemaStatements(sql: string): string[] {

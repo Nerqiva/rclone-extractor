@@ -62,6 +62,8 @@ exit 0
 
 test("a queue-skipped predecessor no longer blocks its group", async () => {
   await db.store.run("DELETE FROM archives");
+  await db.store.run("DELETE FROM archive_listing_items");
+  await db.store.run("DELETE FROM archive_listings");
   await db.store.run("DELETE FROM runs");
   await setSetting("scan_cache_state", "incomplete");
   await setSetting("scan_cache_key", "");

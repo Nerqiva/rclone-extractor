@@ -123,6 +123,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM runs");
   for (const name of ["extract_out", "extract_err", "extract_code", "lsl_missing"]) rmMark(name);
   writeMark("scan_out", "./one.rar;100000\n");
@@ -239,6 +241,8 @@ test("exactly five percent failed still awaits review; above it auto-fails as co
   expect(row?.files_failed).toBe(5);
 
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   writeMark("extract_out", "Extracted 94 files\n");
   await runEngine();
   expect(await archiveState("one.rar")).toEqual({
@@ -283,7 +287,7 @@ test("an accept decision is applied before new work with no run active", async (
   const { applyPendingReviewDecisions } = await import("../src/engine");
   expect(await requestReviewDecision(Number(row!.id), "accept")).toBe(true);
   expect(await applyPendingReviewDecisions()).toBe(1);
-  expect(await archiveState("one.rar")).toEqual({ status: "done", errorKind: null });
+  expect(await archiveState("one.rar")).toEqual({ status: "partially_extracted", errorKind: null });
   const review = await store.get1<{ review_state: string }>(
     "SELECT review_state FROM archives WHERE id=?",
     [row!.id],

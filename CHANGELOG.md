@@ -12,6 +12,19 @@ to `main`.
 ## [Unreleased]
 
 ### Added
+- **Database-driven archive listings.** One listing is stored per
+  `scan_root`, with archive ids like `abc-0`, `abc-1` (a random three-character
+  prefix per root plus an incrementing suffix). A new root is listed
+  automatically; an existing root reuses its stored listing. **Regenerate
+  listing** on the Configuration page requests a fresh scan for that root.
+  Regeneration replaces the stored listing only on success, preserves ids for
+  paths still present and keeps their processing statuses.
+- **`listing_retention_days` setting** (default `7`; `0` disables). Expired
+  listings are deleted on boot and before each scan; processing history is
+  never deleted by retention.
+- **Manual retry route.** **Retry failed archives** now uses a dedicated
+  action that re-queues failed archives deliberately; **Start** no longer
+  re-queues them.
 - **Archives can be processed concurrently.** A new `concurrency` setting
   (Configuration → Selection, `1`–`8`, default `1`) runs that many extraction
   workers in parallel. Listing and queue building remain serial and finish
@@ -62,12 +75,6 @@ to `main`.
   `#N` with a small **Skip** / **Add** button. **Skip** keeps the archive in
   the database queue but makes workers pass it over for the rest of the run;
   **Add** puts it back. The flag lives only in memory for the current run.
-- **Stored listing reuse (`reuse_scan`).** Every completed scan now saves its
-  archive list in the database. Configuration → Behaviour has a new **Reuse
-  stored listing** toggle, off by default. When enabled and the scan root is
-  unchanged, the run skips the remote listing and rebuilds the queue from the
-  stored list and previous archive statuses. Changed roots, missing snapshots
-  and disabled reuse fall back to a fresh scan.
 - **RcloneX extraction result lines are consumed.** The app reads
   `Extracted N files`, `Would extract N files` and `Extraction stopped after N
   files`. A successful run records `extracted N files: <rel>` in the run log,
@@ -76,6 +83,19 @@ to `main`.
   lines still succeed. `tests/rclonex-result.test.ts` covers both cases.
 
 ### Changed
+- **Size limits are applied when the queue is built, not while listing.**
+  Every eligible archive is discovered and stored regardless of size, so
+  changing `min_archive_size` or `max_archive_size` no longer needs a new
+  listing. The queue excludes archives already `failed`, `processing`,
+  `auto_skipped` or `partially_extracted`; manual skips stay eligible next run.
+- **Processing status names.** `extracting` is now `processing`, automatic
+  skips are `auto_skipped`, and accepted partial extractions are
+  `partially_extracted`. Existing rows are renamed on migration.
+- **Configuration checkboxes are toggle switches** with consistent labels,
+  spacing and alignment.
+- **`auto_skip_known` off now takes effect when a listing is generated.** A
+  reappearing torrent or website dump is queued again on the next listing or
+  regeneration instead of being permanently auto-skipped.
 - **Processed archives are sorted into categories under `rclone_extractor_app_dir`.** The `trash_dir` setting and its run column are renamed, with no default. A local app dir must start with `/` and a remote one must be `name:path`; relative values are rejected. Runs abort with `app_dir_not_configured` until it is set. Successful archives go to `complete_extraction`, accepted partial extractions to `partial_extraction`, and failures to `failed_archives/corrupted_archives` or `failed_archives/other`. Skipped archives move into `protected_archives`, `website_dumps`, `torrent_dumps`, `tiny_files` or `failed_archives/other` by reason, and a missing source records `source_missing` without a move. Every destination keeps the path relative to `scan_root`, and the whole app dir is excluded from scanning when it sits inside `scan_root`. Extractions with at least 95% extracted and at most 5% failed go to `awaiting_review` without blocking the worker. `GET /awaiting-review` lists them; `POST /awaiting-review/:id/accept` and `/reject` apply a decision without re-extraction and record it in history, with pending decisions applied before new work. The move phase is labelled **Moving to category**.
 - **RcloneX documentation matches upstream.** The archive buffer help now
   explains ranged reads, the cost of `0`, and the 7-Zip 26.06 dictionary
@@ -392,6 +412,10 @@ to `main`.
   hard stop during a cooldown aborts it and re-queues the archive.
 
 ### Removed
+- **The `reuse_scan` setting and the Skip listing control.** Listing decisions
+  are now handled by the stored listing per scan root and the explicit
+  **Regenerate listing** action. The old scan-cache settings are deleted on
+  migration.
 - **The Errors tab on the Logs page.** Failed and skipped archives have their
   own Errors page; the Logs page now offers only **Run log** and **Archives**.
 - **Leftover single-worker progress UI.** The Current/Last archive and

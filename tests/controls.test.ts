@@ -62,12 +62,12 @@ test("idle shows only a Start button", () => {
   expect(html).not.toContain("Skip listing");
 });
 
-test("listing stage shows Skip listing only", () => {
+test("listing stage shows no skip controls", () => {
   engineState.running = true;
   engineState.stage = "listing";
   engineState.activity = "Listing archives";
   const html = controlsFragment();
-  expect(html).toContain("Skip listing");
+  expect(html).not.toContain("Skip listing");
   expect(html).not.toContain("Skip archive");
   expect(html).not.toContain("Skip inspection");
 });
@@ -174,7 +174,7 @@ const errorRow = (id: number): ErrorRow => ({
 
 test("error cards offer a retry that requeues failed archives", () => {
   const html = renderFailureCards([errorRow(1)]);
-  expect(html).toContain('hx-post="/run/start"');
+  expect(html).toContain('hx-post="/run/retry-failed"');
   expect(html).toContain("Retry failed archives");
 });
 

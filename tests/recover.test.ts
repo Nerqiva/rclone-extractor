@@ -31,7 +31,7 @@ test("the runs.rclone_extractor_app_dir schema is idempotent", async () => {
 
 async function insertExtracting(path: string) {
   await store.run(
-    "INSERT OR REPLACE INTO archives(path, size, status, created_at, updated_at) VALUES(?, 5, 'extracting', 't', 't')",
+    "INSERT OR REPLACE INTO archives(path, size, status, created_at, updated_at) VALUES(?, 5, 'processing', 't', 't')",
     [path],
   );
 }
@@ -94,7 +94,7 @@ const runId = await store.insertReturningId(
   [old, old, runAppDir === "NULL" ? null : runAppDir],
 );
 await store.run(
-  "INSERT INTO archives(path, size, status, created_at, updated_at, last_run_id) VALUES('victim.zip', 5, 'extracting', 't', 't', ?)",
+  "INSERT INTO archives(path, size, status, created_at, updated_at, last_run_id) VALUES('victim.zip', 5, 'processing', 't', 't', ?)",
   [runId],
 );
 await recoverStale(true, undefined, -1, true);

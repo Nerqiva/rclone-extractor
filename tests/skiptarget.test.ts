@@ -17,6 +17,7 @@ let store: typeof import("../src/db").store;
 let setSetting: typeof import("../src/db").setSetting;
 let engineState: typeof import("../src/engine").engineState;
 let runEngine: typeof import("../src/engine").runEngine;
+let replaceListing: typeof import("../src/listing").replaceListing;
 let scanRoot: string;
 let app: Hono;
 
@@ -41,6 +42,7 @@ exit 0
   await db.initDb();
   store = db.store;
   setSetting = db.setSetting;
+  replaceListing = (await import("../src/listing")).replaceListing;
   await setSetting("scan_root", scanRoot);
   await setSetting("remote_flags", "");
   await setSetting("rclone_extractor_app_dir", join(base, "app"));
@@ -101,38 +103,31 @@ test("targeted Skip archive marks the active job and succeeds", async () => {
 });
 
 test("Postgres-style string ids are normalized when the queue is built", async () => {
-  const created = new Date().toISOString();
-  const id = await store.insertReturningId(
-    "INSERT INTO archives(path, size, status, created_at, updated_at) VALUES('pgid/seed.zip', 100000, 'queued', ?, ?)",
-    [created, created],
-  );
-  await setSetting("reuse_scan", "1");
-  await setSetting("scan_cache_state", "complete");
-  await setSetting("scan_cache_key", scanRoot);
-  await setSetting("scan_listing_ready", "1");
+  // The stub emits no lsf output, so the queue must come from a seeded listing.
+  await replaceListing(scanRoot, [{ path: "pgid/seed.zip", size: 100000 }]);
 
-  const originalQuery = store.query.bind(store);
-  store.query = (async (sql: string, params?: unknown[]) => {
-    const rows = await originalQuery(sql, params);
-    if (/^SELECT id, path, size FROM archives /.test(sql.trim())) {
-      return rows.map((r) => ({ ...r, id: String((r as { id: unknown }).id) }));
+  const originalGet1 = store.get1.bind(store);
+  store.get1 = (async (sql: string, params?: unknown[]) => {
+    if (/^SELECT id FROM archives WHERE path = \?$/.test(sql.trim())) {
+      return { id: "42" } as never;
     }
-    return rows;
-  }) as typeof store.query;
+    return originalGet1(sql, params);
+  }) as typeof store.get1;
 
   try {
     await runEngine();
-    expect(engineState.jobs.has(id)).toBe(true);
-    const job = engineState.jobs.get(id)!;
+    expect(engineState.jobs.has(42)).toBe(true);
+    const job = engineState.jobs.get(42)!;
+    expect(typeof job.id).toBe("number");
     job.status = "active";
     job.phase = "Extracting";
     engineState.running = true;
     engineState.stage = "extracting";
 
-    const trigger = await skip(id);
+    const trigger = await skip(42);
     expect(trigger).toContain("Archive skipped");
     expect(job.skipArchive).toBe(true);
   } finally {
-    store.query = originalQuery as typeof store.query;
+    store.get1 = originalGet1 as typeof store.get1;
   }
 });

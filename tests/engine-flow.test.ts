@@ -11,6 +11,8 @@ let engineState: typeof import("../src/engine").engineState;
 let getSetting: typeof import("../src/db").getSetting;
 let setSetting: typeof import("../src/db").setSetting;
 let readAll: typeof import("../src/log").readAll;
+let replaceListing: typeof import("../src/listing").replaceListing;
+let scanRoot: string;
 
 beforeAll(async () => {
   const base = mkdtempSync(join(tmpdir(), "rx-s3-"));
@@ -19,7 +21,7 @@ beforeAll(async () => {
 
   const binDir = join(base, "bin");
   mkdirSync(binDir, { recursive: true });
-  const scanRoot = join(base, "scan");
+  scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
   const appDir = join(scanRoot, "app");
 
@@ -72,6 +74,7 @@ exit 0
   await db.initDb();
   getSetting = db.getSetting;
   setSetting = db.setSetting;
+  replaceListing = (await import("../src/listing")).replaceListing;
   await setSetting("scan_root", scanRoot);
   await setSetting("rclone_extractor_app_dir", appDir);
   await setSetting("remote_flags", "");
@@ -96,7 +99,7 @@ test("engine processes archives", async () => {
     error_kind: string | null;
   }>("SELECT path, status, error_kind FROM archives ORDER BY path");
   const done = rows.filter((r) => r.status === "done");
-  const skipped = rows.filter((r) => r.status === "skipped");
+  const skipped = rows.filter((r) => r.status === "auto_skipped");
   expect(done.length).toBe(1);
   expect(done[0].path).toBe("a/b.zip");
   expect(skipped.length).toBe(6);
@@ -117,7 +120,7 @@ test("skipped archives are not extracted", async () => {
   const skipped = await db!.store.query<{ id: number; path: string }>(
     // c.zip fails during extraction (password); the content filters must not
     // invoke extract at all.
-    "SELECT id, path FROM archives WHERE status='skipped' AND error_kind <> 'password'",
+    "SELECT id, path FROM archives WHERE status='auto_skipped' AND error_kind <> 'password'",
   );
   for (const row of skipped) {
     const lines = await readAll({
@@ -219,31 +222,45 @@ test("run dir is purged and rmdir is never used after processing", async () => {
   ).toBe(true);
 });
 
-test("done paths are re-queued on a later run", async () => {
+test("done paths stay excluded on a later run", async () => {
   await runEngine();
-  expect(engineState.total).toBe(1);
+  expect(engineState.total).toBe(0);
   const row = await db!.store.get1<{ status: string }>(
     "SELECT status FROM archives WHERE path='a/b.zip'",
   );
   expect(row?.status).toBe("done");
+  const item = await db!.store.get1<{ status: string }>(
+    "SELECT status FROM archive_listing_items WHERE path='a/b.zip'",
+  );
+  expect(item?.status).toBe("done");
 });
 
-test("pre-existing queued rows under the app dir are not selected", async () => {
+test("queued listing items under the app dir are not selected", async () => {
   await db!.store.run(
     "INSERT OR REPLACE INTO archives(path, size, status, created_at, updated_at) VALUES('app/legacy.zip', 1, 'queued', 't', 't')",
   );
+  await replaceListing(scanRoot, [
+    { path: "app/legacy.zip", size: 1 },
+    { path: "outside.zip", size: 100000 },
+  ]);
   await runEngine();
   expect(engineState.total).toBe(1);
   const row = await db!.store.get1<{ status: string }>(
     "SELECT status FROM archives WHERE path='app/legacy.zip'",
   );
   expect(row?.status).toBe("queued");
-  await db!.store.run("DELETE FROM archives WHERE path='app/legacy.zip'");
+  const outside = await db!.store.get1<{ status: string }>(
+    "SELECT status FROM archives WHERE path='outside.zip'",
+  );
+  expect(outside?.status).toBe("done");
+  await db!.store.run(
+    "DELETE FROM archives WHERE path IN ('app/legacy.zip','outside.zip')",
+  );
 });
 
 test("resume recovers stale extracting rows", async () => {
   await db!.store.run(
-    "INSERT OR REPLACE INTO archives(path, size, status, created_at, updated_at) VALUES('stale.zip', 5, 'extracting', 't', 't')",
+    "INSERT OR REPLACE INTO archives(path, size, status, created_at, updated_at) VALUES('stale.zip', 5, 'processing', 't', 't')",
   );
   const eng = await import("../src/engine");
   const recovered = await eng.recoverStale();

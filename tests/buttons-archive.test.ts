@@ -100,6 +100,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM runs");
   rmSync(join(mockDir, "category_absent"), { force: true });
@@ -282,7 +284,7 @@ test("Log view: job card toggle names the log viewer it controls", async () => {
 test("Download archive: card links to the archive-file route and the route streams the file", async () => {
   const id = await insertArchive({
     path: "protected/download.rar",
-    status: "skipped",
+    status: "auto_skipped",
     errorKind: "password",
   });
   const html = renderPasswordList(await readPasswordRows());
@@ -307,7 +309,7 @@ test("Copy all errors: button targets the failure cards that hold the copied fie
   await insertLog(id, ["$ [Extracting] rclone archive extract copy.zip", "ERROR: bad zip"]);
   const skippedId = await insertArchive({
     path: "incoming/tiny.zip",
-    status: "skipped",
+    status: "auto_skipped",
     errorKind: "tiny",
   });
   const res = await app.request("/errors");
@@ -331,7 +333,7 @@ test("Copy all errors: button targets the failure cards that hold the copied fie
 test("Delete: password card posts a confirmed delete and the route moves the file to its category", async () => {
   const id = await insertArchive({
     path: "protected/delete.rar",
-    status: "skipped",
+    status: "auto_skipped",
     errorKind: "password",
   });
   const html = renderPasswordList(await readPasswordRows());
@@ -379,7 +381,7 @@ test("Restore: in-category card posts restore and the route requeues the archive
 });
 
 // 8. Per-card retry control
-test("Retry failed archives: control posts run/start and the route requeues the failed row", async () => {
+test("Retry failed archives: control posts run/retry-failed and the route requeues the failed row", async () => {
   const id = await insertArchive({
     path: "incoming/retry.zip",
     status: "failed",
@@ -387,9 +389,9 @@ test("Retry failed archives: control posts run/start and the route requeues the 
   });
   const html = renderFailureCards(await readErrorRows(store));
   expect(html).toContain(">Retry failed archives</button>");
-  expect(html).toContain('hx-post="/run/start"');
+  expect(html).toContain('hx-post="/run/retry-failed"');
 
-  const res = await app.request("/run/start", { method: "POST" });
+  const res = await app.request("/run/retry-failed", { method: "POST" });
   expect(res.status).toBe(200);
   expect(res.headers.get("HX-Trigger")).toContain("Task started.");
   const row = await store.get1<{ status: string; error_kind: string | null }>(

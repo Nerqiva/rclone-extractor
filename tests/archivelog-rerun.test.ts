@@ -45,6 +45,7 @@ exit 0
 
   const db = await import("../src/db");
   await db.initDb();
+  const { setArchiveStatus } = await import("../src/listing");
   store = db.store;
   setSetting = db.setSetting;
   await setSetting("scan_root", scanRoot);
@@ -70,7 +71,7 @@ exit 0
   archiveId = Number(row.id);
 
   process.env.RCLONE_STUB_MARKER = "run-two-marker.bin";
-  await store.run("UPDATE archives SET status='queued' WHERE id=?", [archiveId]);
+  await setArchiveStatus(archiveId, "queued", null);
   await setSetting("scan_cache_state", "incomplete");
   await setSetting("scan_cache_key", "");
   await runEngine();

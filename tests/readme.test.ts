@@ -50,13 +50,7 @@ function collectEnvVars(): string[] {
 
 // Settings the app writes for its own bookkeeping, not choices on the
 // Configuration page.
-const INTERNAL_KEYS = new Set([
-  "cancel",
-  "last_run_id",
-  "scan_cache_key",
-  "scan_cache_state",
-  "scan_listing_ready",
-]);
+const INTERNAL_KEYS = new Set(["cancel", "last_run_id"]);
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];

@@ -102,9 +102,21 @@ test("setting values with control characters are rejected", async () => {
 });
 
 test("extra-flag values are checked before storing but do not block a restore", async () => {
-  const res = await postImport({ lsf_extra_flags: "--bogus-flag" });
-  expect(res.status).toBe(200);
-  expect(await db.getSetting("lsf_extra_flags")).toBe("--bogus-flag");
+  // Unknown flags warn but still restore; capture the warning instead of
+  // printing it into the test output.
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (message?: unknown) => {
+    warnings.push(String(message));
+  };
+  try {
+    const res = await postImport({ lsf_extra_flags: "--bogus-flag" });
+    expect(res.status).toBe(200);
+    expect(await db.getSetting("lsf_extra_flags")).toBe("--bogus-flag");
+    expect(warnings.some((w) => w.includes("unknown flag(s) --bogus-flag"))).toBe(true);
+  } finally {
+    console.warn = originalWarn;
+  }
 });
 
 test("valid flags, legacy remote_flags mapping and secret encryption survive", async () => {

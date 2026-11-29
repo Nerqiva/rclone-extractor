@@ -38,7 +38,7 @@ afterEach(() => {
   engineState.runId = 0;
   engineState.stage = "idle";
   engineState.activity = "";
-  engineState.skipListing = false;
+  engineState.regenerateListing = false;
   engineState.archiveInFlight = false;
   engineState.stopRequested = false;
   engineState.forceStop = false;
@@ -78,29 +78,15 @@ async function postSkip(fields: Record<string, string>): Promise<Response> {
   return postForm("/run/skip", fields);
 }
 
-test("a listing skip response replaces the button with a skipping state", async () => {
+test("a listing skip request is rejected: listing decisions are config-driven", async () => {
   engineState.running = true;
   engineState.stage = "listing";
   engineState.activity = "Listing archives";
 
   const res = await postSkip({ target: "listing" });
-  const html = await res.text();
-
-  expect(engineState.skipListing).toBe(true);
-  expect(res.headers.get("HX-Trigger")).toContain("Listing skipped");
-  expect(html).toContain("Skipping listing");
-  expect(html).not.toContain(">Skip listing</button>");
-});
-
-test("a later controls poll does not restore the Skip listing button", async () => {
-  engineState.running = true;
-  engineState.stage = "listing";
-  engineState.activity = "Listing archives";
-  await postSkip({ target: "listing" });
-
+  expect(res.headers.get("HX-Trigger")).toContain("Nothing to skip right now");
   const html = await (await app.request("/dashboard/controls")).text();
-  expect(html).toContain("Skipping listing");
-  expect(html).not.toContain(">Skip listing</button>");
+  expect(html).not.toContain("Skip listing");
 });
 
 test("a skip archive response marks that job as skipping in the progress panel", async () => {

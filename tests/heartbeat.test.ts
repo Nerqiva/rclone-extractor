@@ -43,6 +43,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM runs");
   await store.run("DELETE FROM log_lines");
   rmSync(`${markDir}/stuck`, { force: true });
@@ -53,7 +55,7 @@ const oldIso = () => new Date(Date.now() - 11 * 60 * 1000).toISOString();
 
 async function insertExtracting(path: string, lastRunId: number | null) {
   await store.run(
-    "INSERT INTO archives(path, size, status, created_at, updated_at, last_run_id) VALUES(?, 42, 'extracting', 't', 't', ?)",
+    "INSERT INTO archives(path, size, status, created_at, updated_at, last_run_id) VALUES(?, 42, 'processing', 't', 't', ?)",
     [path, lastRunId],
   );
 }
@@ -97,7 +99,7 @@ test("a fresh peer's run and in-flight archive are left alone", async () => {
   const row = await store.get1<{ status: string }>(
     "SELECT status FROM archives WHERE path='peer.zip'",
   );
-  expect(row?.status).toBe("extracting");
+  expect(row?.status).toBe("processing");
 });
 
 test("a stale run is closed as killed and its archive re-queued", async () => {
@@ -133,7 +135,7 @@ test("a legacy run that is young is not reclaimed", async () => {
   await insertExtracting("young.zip", runId);
   const n = await recoverStale(true, "test crash", -1);
   expect(n).toBe(0);
-  expect((await store.get1<{ status: string }>("SELECT status FROM archives WHERE path='young.zip'"))?.status).toBe("extracting");
+  expect((await store.get1<{ status: string }>("SELECT status FROM archives WHERE path='young.zip'"))?.status).toBe("processing");
 });
 
 test("untagged archives are kept while a fresh peer is active", async () => {
@@ -141,7 +143,7 @@ test("untagged archives are kept while a fresh peer is active", async () => {
   await insertExtracting("untagged.zip", null);
   const n = await recoverStale(true, "test", -1);
   expect(n).toBe(0);
-  expect((await store.get1<{ status: string }>("SELECT status FROM archives WHERE path='untagged.zip'"))?.status).toBe("extracting");
+  expect((await store.get1<{ status: string }>("SELECT status FROM archives WHERE path='untagged.zip'"))?.status).toBe("processing");
 });
 
 test("an untagged archive with no live peer is reclaimed", async () => {

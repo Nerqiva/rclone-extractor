@@ -75,6 +75,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM log_lines");
   for (const name of ["fail_probe", "absent", "absent3", "fail_move", "absent_part2"]) {
     rmSync(join(markers, name), { force: true });

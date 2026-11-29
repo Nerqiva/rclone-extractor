@@ -36,6 +36,17 @@ import {
 } from "./appdir";
 import { validateStoredExtraFlags } from "./extraflags";
 import {
+  cleanupExpiredListings,
+  ensureArchiveRow,
+  excludedStatuses,
+  getListing,
+  listingItems,
+  parseRetentionDays,
+  replaceListing,
+  setArchiveStatus,
+  type FoundArchive,
+} from "./listing";
+import {
   tmpRootPath,
   tmpRunDir,
   tmpResumeDir,
@@ -178,10 +189,8 @@ export const engineState = {
   // the run is active (the stored setting may change mid-run and applies
   // only from the next run).
   currentScanRoot: "",
-  // Temporary, per-run skip flags (never persisted to the database). Each is
-  // consumed by the archive/stage in flight and does not carry over to the
-  // next archive, stage, or run.
-  skipListing: false,
+  // In-memory flag consumed by the next run to rescan this root.
+  regenerateListing: false,
   // True while an archive is being processed (set where last_archive is
   // persisted, cleared in the per-archive finally). Lets skip requests tell
   // "between archives" apart from "an archive is in flight".
@@ -312,15 +321,9 @@ export async function performPasswordMove(
     moved.push(p);
   }
   if (del) {
-    await store.run("UPDATE archives SET status='deleted', updated_at=? WHERE id=?", [
-      new Date().toISOString(),
-      id,
-    ]);
+    await setArchiveStatus(id, "deleted");
   } else {
-    await store.run(
-      "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=?",
-      [new Date().toISOString(), id],
-    );
+    await setArchiveStatus(id, "queued", null);
   }
   return { kind: "moved", direction };
 }
@@ -390,27 +393,7 @@ export function forceStopEngine(): void {
   killActiveProcs();
 }
 
-/**
- * Stage/archive skips. Temporary and in-memory only. Never persisted to the
- * database, and consumed by the target archive at most once. Each request
- * kills only that job's binary (listing is serial and uses the global kill).
- * An omitted id targets the first active job, which keeps the original
- * single-archive API and its callers working unchanged.
- */
-export function requestSkipListing(): boolean {
-  // Allowed for the whole listing stage. If the request lands before the
-  // listing binary starts (e.g. during the temp purge), the listing never
-  // runs and the engine proceeds straight to the stored queue. The button
-  // on the Progress page only appears while the binary is in flight, so
-  // this relaxes the API guard. The UI behavior is unchanged.
-  if (!engineState.running || engineState.stage !== "listing") {
-    return false;
-  }
-  engineState.skipListing = true;
-  killActiveProcs();
-  return true;
-}
-
+// Manual skips stay in memory so they remain eligible for the next run.
 function activeJobForSkip(id?: number): JobState | undefined {
   if (id !== undefined) {
     const job = engineState.jobs.get(id);
@@ -470,10 +453,6 @@ function throwIfSkipArchive(job: JobState): void {
 
 function now(): string {
   return new Date().toISOString();
-}
-
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, "\\$&");
 }
 
 type CategoryMove = Outcome & { sourceMissing: boolean };
@@ -557,7 +536,7 @@ export async function applyPendingReviewDecisions(): Promise<number> {
         } else if (moved.code !== 0) {
           await markReviewApplied(row.id, "failed", "other");
         } else {
-          await markReviewApplied(row.id, "done", null);
+          await markReviewApplied(row.id, "partially_extracted", null);
         }
       } else {
         const dataPath = String(row.review_data_path ?? "");
@@ -806,10 +785,7 @@ async function settleArchiveIfInCategory(
       return false;
     }
   }
-  await store.run(
-    "UPDATE archives SET status='done', error_kind=NULL, updated_at=? WHERE id=?",
-    [now(), archiveId],
-  );
+  await setArchiveStatus(archiveId, "done", null);
   await insertLogLines(
     { scope: "archive", refId: archiveId, kind: "extract" },
     [logLine],
@@ -828,7 +804,7 @@ async function settleCategoryMovedArchives(ids: number[]): Promise<number> {
   }>(
     `SELECT a.id, a.path, a.parts, r.rclone_extractor_app_dir AS run_app
      FROM archives a LEFT JOIN runs r ON r.id = a.last_run_id
-     WHERE a.status='extracting' AND a.id IN (${ph})`,
+     WHERE a.status='processing' AND a.id IN (${ph})`,
     ids,
   );
   if (rows.length === 0) return 0;
@@ -861,14 +837,14 @@ async function settleCategoryMovedArchives(ids: number[]): Promise<number> {
 
 // One delayed re-check at most: a crash seconds before a replica boots must
 // still be reclaimed once it goes quiet for stale_ms, instead of sitting in
-// 'extracting' forever (boot/start recovery only runs at those moments).
+// 'processing' forever (boot/start recovery only runs at those moments).
 let recheckPending = false;
 
 /**
  * Close runs left unfinished by a previous process and settle archives left
  * mid-extraction. With `recoverArchives` (resume on) they go back to the
  * queue; otherwise they are marked failed/killed so they never sit in
- * 'extracting' forever.
+ * 'processing' forever.
  *
  * A killed run is one the host stopped: a run row with no finish time left
  * behind by a process that did not finalize (crash, SIGKILL, OOM, or a
@@ -898,11 +874,11 @@ export async function recoverStale(
     if (base < cutoffIso) staleRunIds.push(Number(r.id));
     else freshPeer = true;
   }
-  const extracting = await store.query<{ id: number | string; last_run_id: number | null }>(
-    "SELECT id, last_run_id FROM archives WHERE status='extracting'",
+  const processing = await store.query<{ id: number | string; last_run_id: number | null }>(
+    "SELECT id, last_run_id FROM archives WHERE status='processing'",
   );
   const staleSet = new Set(staleRunIds);
-  const owned = extracting.filter((a) => {
+  const owned = processing.filter((a) => {
     const rid = Number(a.last_run_id ?? 0);
     if (rid) return staleSet.has(rid);
     // Untagged rows have no owner signal. Reclaim only when nothing is live.
@@ -911,7 +887,6 @@ export async function recoverStale(
   const n = owned.length;
   if (owned.length > 0) {
     const ownedIds = owned.map((a) => Number(a.id));
-    const ph = ownedIds.map(() => "?").join(", ");
     if (recoverArchives) {
       if (settleCategory) {
         const settled = await settleCategoryMovedArchives(ownedIds);
@@ -919,17 +894,11 @@ export async function recoverStale(
           console.log(`recoverStale: finalized ${settled} archive(s) already in a category as done`);
         }
       }
-      await store.run(
-        `UPDATE archives SET status='queued', updated_at=? WHERE status='extracting' AND id IN (${ph})`,
-        [now(), ...ownedIds],
-      );
+      for (const id of ownedIds) await setArchiveStatus(id, "queued", null, ["done"]);
     } else {
       // No binary output exists for these; store a webapp diagnostic per
       // archive so the error row's Copy/Download is not an empty 404.
-      await store.run(
-        `UPDATE archives SET status='failed', error_kind='killed', updated_at=? WHERE status='extracting' AND id IN (${ph})`,
-        [now(), ...ownedIds],
-      );
+      for (const id of ownedIds) await setArchiveStatus(id, "failed", "killed", ["done"]);
       for (const a of owned) {
         await insertLogLines(
           { scope: "archive", refId: Number(a.id), kind: "extract" },
@@ -1009,7 +978,6 @@ async function runEngineBody(): Promise<void> {
   engineState.forceStop = false;
   engineState.errorKind = "";
   engineState.interruptReason = "";
-  engineState.skipListing = false;
   engineState.archiveInFlight = false;
   engineState.deferredPasswordMoves = [];
   engineState.currentScanRoot = "";
@@ -1021,6 +989,8 @@ async function runEngineBody(): Promise<void> {
   // to this snapshot; a config edit during the run applies from the next run.
   const cfg = await allSettings();
   const scanRoot = cfg["scan_root"] ?? "";
+  const regenerateListing = engineState.regenerateListing;
+  engineState.regenerateListing = false;
   engineState.currentScanRoot = scanRoot;
   const appRaw = cfg[app_dir_setting_key] ?? "";
   const appSpec = parseAppDir(appRaw);
@@ -1241,7 +1211,7 @@ async function runEngineBody(): Promise<void> {
     try {
       const cutoff = new Date(Date.now() - resume_ttl_ms).toISOString();
       const rows = await store.query<{ id: number | string }>(
-        "SELECT id FROM archives WHERE review_state IN ('awaiting_review','pending','applying') OR (status IN ('extracting','queued','failed') AND updated_at >= ?)",
+        "SELECT id FROM archives WHERE review_state IN ('awaiting_review','pending','applying') OR (status IN ('processing','queued','failed') AND updated_at >= ?)",
         [cutoff],
       );
       const keep = new Set(rows.map((r) => Number(r.id)));
@@ -1293,254 +1263,125 @@ async function runEngineBody(): Promise<void> {
         String(Math.floor(rclonexBufferSize)),
       );
     }
-    const autoSkipKnown = (cfg["auto_skip_known"] ?? "1") === "1";
     const appRel = appDirRel(appSpec, scanRoot);
-    const reuseEnabled = (cfg["reuse_scan"] ?? "0") === "1";
-    const cacheKey = cfg["scan_cache_key"] ?? "";
-    const cacheState = cfg["scan_cache_state"] ?? "incomplete";
-    const listingReady = (cfg["scan_listing_ready"] ?? "0") === "1";
-    const reuseScan =
-      reuseEnabled &&
-      scanRoot !== "" &&
-      listingReady &&
-      cacheState === "complete" &&
-      cacheKey === scanRoot;
-    if (reuseEnabled && !reuseScan && cacheState === "complete") {
-      logger.info("stored listing is for another scan root; scanning fresh");
+    const retentionDays = parseRetentionDays(cfg["listing_retention_days"]) ?? 7;
+    const expiredListings = await cleanupExpiredListings(retentionDays);
+    if (expiredListings > 0) {
+      logger.info(`purged ${expiredListings} expired archive listing(s)`);
     }
-    const existing = new Map(
-      (
-        await store.query<{
-          path: string;
-          status: string;
-          error_kind: string | null;
-        }>("SELECT path, status, error_kind FROM archives")
-      ).map((row) => [row.path, row]),
-    );
-
-    const scanRows: { path: string; size: number }[] = [];
-    let attachSource: { path: string; size: number }[] = scanRows;
-    let queued = 0;
+    let listing = await getListing(scanRoot);
+    if (regenerateListing) {
+      listing = null;
+      logger.info("regenerating the archive listing");
+    }
+    const scanRows: FoundArchive[] = [];
     let skippedUnsafe = 0;
-    let ignoredTooLarge = 0;
-    let ignoredTooSmall = 0;
-    const createdAt = now();
-    setActivity(reuseScan ? "Reusing cached scan" : "Listing archives");
-    // A skip asked before the listing even starts (e.g. during the temp
-    // purge) short-circuits it entirely. No process is spawned.
-    const skipListingAtStart = engineState.skipListing;
-    if (!reuseScan && !skipListingAtStart) {
-      // One line per fresh listing; the per-run "ignored N archive(s)"
-      // counts stay at zero because rclone pre-filters out of range.
-      const filterNotes = ["--ignore-case", "--include (archive extensions)"];
-      if (minArchiveSize > 0) filterNotes.push(`--min-size ${minArchiveSize}B`);
-      if (maxArchiveSize > 0) filterNotes.push(`--max-size ${maxArchiveSize}B`);
-      logger.info(`listing filters: ${filterNotes.join(", ")}`);
+    let listed: Awaited<ReturnType<Rclone["list"]>> | null = null;
+    if (!listing) {
+      setActivity("Listing archives");
+      logger.info("listing archives without size filters");
+      listed = await rc.list(async (rel, size) => {
+        await touchRun(runRowId);
+        if (await cancelRequestedCached()) return false;
+        // A hostile or corrupt remote could return paths that escape the scan
+        // tree ("..", absolute paths, empty segments). Never touch those.
+        if (!isSafeRel(rel)) {
+          skippedUnsafe++;
+          return;
+        }
+        if (isAppDirPath(rel, appSpec, scanRoot)) return;
+        scanRows.push({ path: rel, size });
+      });
+    } else {
+      setActivity("Reusing stored listing");
+      logger.info(`reusing stored listing for ${scanRoot || "(no scan root)"}`);
     }
-    const listed =
-      reuseScan || skipListingAtStart
-        ? null
-        : await rc.list(async (rel, size) => {
-      await touchRun(runRowId);
-      if (engineState.skipListing) return false;
-      if (await cancelRequestedCached()) return false;
-      // A hostile or corrupt remote could return paths that escape the scan
-      // tree ("..", absolute paths, empty segments). Never touch those.
-      if (!isSafeRel(rel)) {
-        skippedUnsafe++;
-        return;
-      }
-      if (isAppDirPath(rel, appSpec, scanRoot)) return;
-      // Archives outside the configured size window are ignored entirely:
-      // never queued, not stored, and re-evaluated on the next run.
-      if (maxArchiveSize > 0 && size > maxArchiveSize) {
-        ignoredTooLarge++;
-        return;
-      }
-      if (minArchiveSize > 0 && size < minArchiveSize) {
-        ignoredTooSmall++;
-        return;
-      }
-      scanRows.push({ path: rel, size });
-      // Companion volumes are recorded above but never queued on their own;
-      // they are attached to the first volume once the full listing is known.
-      const volume = archiveVolumeOf(rel);
-      if (volume && !volume.first) return;
-      // Keep listing: sort_by/sort_dir are applied before queue_max selects.
-      const prev = existing.get(rel);
-      if (!prev) {
-        await store.run(
-          "INSERT OR IGNORE INTO archives(path, size, status, created_at, updated_at) VALUES(?, ?, 'queued', ?, ?)",
-          [rel, size, createdAt, createdAt],
-        );
-        existing.set(rel, { path: rel, status: "queued", error_kind: null });
-        queued++;
-        return;
-      }
-
-      const knownSkip =
-        prev.status === "skipped" &&
-        (prev.error_kind === "torrent" || prev.error_kind === "website");
-      const shouldRequeue =
-        prev.status === "done" || (!autoSkipKnown && knownSkip);
-      if (shouldRequeue) {
-        await store.run(
-          "UPDATE archives SET size=?, status='queued', error_kind=NULL, updated_at=? WHERE path=?",
-          [size, now(), rel],
-        );
-        existing.set(rel, { path: rel, status: "queued", error_kind: null });
-        queued++;
-      }
-    }, { minSizeBytes: minArchiveSize, maxSizeBytes: maxArchiveSize });
-
-    if (reuseScan) {
-      const stored = await store.query<{ path: string; size: number }>(
-        "SELECT path, size FROM scan_listing",
-      );
-      attachSource = stored;
-      for (const row of stored) {
-        // The snapshot was validated when captured; re-check it here because
-        // safety and size settings may have changed since that scan.
-        if (!isSafeRel(row.path)) continue;
-        if (isAppDirPath(row.path, appSpec, scanRoot)) continue;
-        if (maxArchiveSize > 0 && row.size > maxArchiveSize) continue;
-        if (minArchiveSize > 0 && row.size < minArchiveSize) continue;
-        // Companion volumes are attached to their first volume below.
-        const volume = archiveVolumeOf(row.path);
-        if (volume && !volume.first) continue;
-        // Prior completion status wins: done/failed/skipped archives keep
-        // their state, and already-queued rows need no rewrite.
-        if (existing.has(row.path)) continue;
-        await store.run(
-          "INSERT OR IGNORE INTO archives(path, size, status, created_at, updated_at) VALUES(?, ?, 'queued', ?, ?)",
-          [row.path, row.size, createdAt, createdAt],
-        );
-        existing.set(row.path, { path: row.path, status: "queued", error_kind: null });
-        queued++;
-      }
-      logger.info(`reused stored listing: ${queued} new archive(s) queued`);
-    }
-
-    await attachArchiveParts(attachSource);
 
     if (skippedUnsafe > 0) {
       warn(`listing skipped ${skippedUnsafe} unsafe path(s) from the remote`);
     }
-    if (ignoredTooLarge > 0) {
-      logger.info(
-        `listing ignored ${ignoredTooLarge} archive(s) above max_archive_size`,
-      );
-    }
-    if (ignoredTooSmall > 0) {
-      logger.info(
-        `listing ignored ${ignoredTooSmall} archive(s) below min_archive_size`,
-      );
-    }
-    // A snapshot captured by an incomplete listing must not be reused: the
-    // root-only key would otherwise make a partial scan look complete.
-    const invalidateScanCache = async () => {
-      await setSetting("scan_cache_key", "");
-      await setSetting("scan_cache_state", "incomplete");
-      await setSetting("scan_listing_ready", "0");
-    };
-    if (!listed) {
-      if (engineState.skipListing) {
-        engineState.skipListing = false;
-        logger.info("listing skipped by user");
-        if (skipListingAtStart) await invalidateScanCache();
-      } else {
-        logger.info("reused stored listing; listing skipped");
-      }
-    } else {
-      const skipConsumed = engineState.skipListing;
-      if (skipConsumed) {
-        engineState.skipListing = false;
-        logger.info("listing skipped by user");
-        await invalidateScanCache();
-      }
-      if (!skipConsumed && listed.streamError) {
-        const cancelRequested =
-          engineState.forceStop ||
-          engineState.stopRequested ||
-          (await getSetting("cancel", "0")) === "1";
-        // A force-stopped listing is an intentional stop, not a failure.
-        await invalidateScanCache();
-        if (!cancelRequested) {
-          const msg = "listing stream failed";
-          errorKind = "listing_failed";
-          fail(
-            msg,
-            `$ ${listed.command}\n${listed.streamError}\n${listed.stderr}`.trim(),
-          );
-          throw new Error(`${msg}: ${listed.streamError}`);
-        }
-        logger.info("listing stopped by user");
-      } else if (!skipConsumed && listed.stopped) {
-        await invalidateScanCache();
-        logger.info("listing stopped early (queue limit or cancel)");
-      } else if (!skipConsumed && listed.code !== 0) {
-        // A hard stop kills the listing process; a non-zero exit then means
-        // the user interrupted the run, not that the remote broke.
-        const cancelRequested =
-          engineState.forceStop ||
-          engineState.stopRequested ||
-          (await getSetting("cancel", "0")) === "1";
-        if (cancelRequested) {
-          await invalidateScanCache();
-          logger.info("listing stopped by user");
-        } else {
-          await invalidateScanCache();
-          const msg = `listing failed (exit ${listed.code})`;
-          errorKind = "listing_failed";
-          fail(msg, `$ ${listed.command}\n${listed.stderr}`.trim());
-          throw new Error(msg);
-        }
-      } else if (!skipConsumed) {
-        // A completed listing replaces the snapshot. Only the snapshot and
-        // the marker settings are written; queue state is left alone.
-        await store.transaction(async (tx) => {
-          await tx.run("DELETE FROM scan_listing");
-          for (const row of scanRows) {
-            await tx.run(
-              "INSERT INTO scan_listing(path, size, captured_at) VALUES(?, ?, ?)",
-              [row.path, row.size, createdAt],
-            );
-          }
-        });
-        await setSetting("scan_cache_key", scanRoot);
-        await setSetting("scan_cache_state", "complete");
-        await setSetting("scan_listing_ready", "1");
-      }
+    if (listed) {
+      const cancelRequested =
+        engineState.forceStop ||
+        engineState.stopRequested ||
+        (await getSetting("cancel", "0")) === "1";
       if (listed.stderr.trim()) {
         warn(`listing stderr: ${listed.stderr.trim()}`);
       }
-      logger.info(`listing complete: ${queued} new/requeued archive(s)`);
+      if (!cancelRequested && listed.streamError) {
+        const msg = "listing stream failed";
+        errorKind = "listing_failed";
+        fail(
+          msg,
+          `$ ${listed.command}\n${listed.streamError}\n${listed.stderr}`.trim(),
+        );
+        throw new Error(`${msg}: ${listed.streamError}`);
+      }
+      if (!cancelRequested && listed.code !== 0) {
+        const msg = `listing failed (exit ${listed.code})`;
+        errorKind = "listing_failed";
+        fail(msg, `$ ${listed.command}\n${listed.stderr}`.trim());
+        throw new Error(msg);
+      }
+      if (cancelRequested || listed.stopped) {
+        logger.info("listing stopped; stored listing left unchanged");
+      } else {
+        listing = await replaceListing(scanRoot, scanRows);
+        logger.info(`listing complete: ${scanRows.length} archive(s) stored`);
+      }
+    }
+    if (!listing) {
+      listing = { id: -1, scan_root: scanRoot, prefix: "", next_index: 0 };
     }
 
     engineState.stage = "queueing";
     setActivity("Building queue");
     const sortBy = (cfg["sort_by"] ?? "path") === "size" ? "size" : "path";
-    const sortDir = (cfg["sort_dir"] ?? "asc") === "desc" ? "DESC" : "ASC";
-    const sizeGuards =
-      (maxArchiveSize > 0 ? " AND size <= ?" : "") +
-      (minArchiveSize > 0 ? " AND size >= ?" : "");
-    const queueWhere = appRel
-      ? `WHERE status='queued' AND path <> ? AND path NOT LIKE ? ESCAPE '\\'${sizeGuards}`
-      : `WHERE status='queued'${sizeGuards}`;
-    const queueParams: unknown[] = appRel
-      ? [appRel, `${escapeLike(appRel)}/%`]
-      : [];
-    if (maxArchiveSize > 0) queueParams.push(maxArchiveSize);
-    if (minArchiveSize > 0) queueParams.push(minArchiveSize);
-    const rows = await store.query<{
-      id: number;
-      path: string;
-      size: number;
-      parts: string;
-    }>(
-      `SELECT id, path, size, parts FROM archives ${queueWhere} ORDER BY ${sortBy} ${sortDir} LIMIT ?`,
-      [...queueParams, queueMax],
-    );
+    const sortDesc = (cfg["sort_dir"] ?? "asc") === "desc";
+    const items = await listingItems(listing.id);
+
+    const candidates = items
+      .filter((item) => !excludedStatuses.has(item.status))
+      .filter((item) => (maxArchiveSize > 0 ? item.size <= maxArchiveSize : true))
+      .filter((item) => (minArchiveSize > 0 ? item.size >= minArchiveSize : true))
+      .filter((item) => {
+        const volume = archiveVolumeOf(item.path);
+        return !volume || volume.first;
+      })
+      .filter((item) => {
+        if (!isSafeRel(item.path)) return false;
+        if (!appRel) return true;
+        return item.path !== appRel && !item.path.startsWith(`${appRel}/`);
+      })
+      .sort((a, b) => {
+        const byPath = a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+        const primary = sortBy === "size" ? a.size - b.size || byPath : byPath;
+        return sortDesc ? -primary : primary;
+      });
+    const rows: { id: number; path: string; size: number; parts: string }[] = [];
+    for (const item of candidates.slice(0, queueMax)) {
+      const id = await ensureArchiveRow(item.path, item.size);
+      await store.run("UPDATE archives SET size=? WHERE id=?", [item.size, id]);
+      await setArchiveStatus(id, "queued", null);
+      const row = await store.get1<{ parts: string }>(
+        "SELECT parts FROM archives WHERE id = ?",
+        [id],
+      );
+      rows.push({
+        id,
+        path: item.path,
+        size: item.size,
+        parts: String(row?.parts ?? "[]"),
+      });
+    }
+    await attachArchiveParts(items.map((item) => ({ path: item.path, size: item.size })));
+    for (const row of rows) {
+      const fresh = await store.get1<{ parts: string }>(
+        "SELECT parts FROM archives WHERE id = ?",
+        [row.id],
+      );
+      row.parts = String(fresh?.parts ?? "[]");
+    }
 
     await store.run("UPDATE runs SET total=? WHERE id=?", [rows.length, runRowId]);
     engineState.total = rows.length;
@@ -1668,10 +1509,7 @@ async function runEngineBody(): Promise<void> {
       // Defense in depth: rows enqueued by older versions could hold paths
       // that are unsafe to pass to rclone. Fail them instead of executing.
       if (!isSafeRel(rel)) {
-        await store.run(
-          "UPDATE archives SET status='failed', error_kind='unsafe_path', updated_at=? WHERE id=?",
-          [now(), row.id],
-        );
+        await setArchiveStatus(row.id, "failed", "unsafe_path");
         await markRunTouch(Number(row.id), runRowId);
         // No binary output exists; store the webapp diagnostic so the
         // error row's Copy/Download shows something instead of a 404.
@@ -1691,10 +1529,7 @@ async function runEngineBody(): Promise<void> {
       void store
         .run("UPDATE runs SET last_archive=? WHERE id=?", [rel, runRowId])
         .catch(() => {});
-      await store.run(
-        "UPDATE archives SET status='extracting', updated_at=? WHERE id=?",
-        [now(), row.id],
-      );
+      await setArchiveStatus(row.id, "processing", null);
       await markRunTouch(Number(row.id), runRowId);
       logger.info(`archive #${row.id} started: ${rel}`);
 
@@ -1791,24 +1626,15 @@ async function runEngineBody(): Promise<void> {
         job.skipArchive = false;
         await markRunTouch(Number(row.id), runRowId);
         if (moved.sourceMissing) {
-          await store.run(
-            "UPDATE archives SET status='failed', error_kind='source_missing', updated_at=? WHERE id=?",
-            [now(), row.id],
-          );
+          await setArchiveStatus(row.id, "failed", "source_missing");
           warn(`source missing while moving skipped archive: ${rel}`);
           result = "failed";
         } else if (moved.code !== 0) {
-          await store.run(
-            "UPDATE archives SET status='failed', error_kind='other', updated_at=? WHERE id=?",
-            [now(), row.id],
-          );
+          await setArchiveStatus(row.id, "failed", "other");
           fail(`category move failed: ${rel}`, `$ ${moved.command}\n${moved.tail.join("\n")}`.trim());
           result = "failed";
         } else {
-          await store.run(
-            "UPDATE archives SET status='skipped', error_kind=?, updated_at=? WHERE id=?",
-            [reason, now(), row.id],
-          );
+          await setArchiveStatus(row.id, "auto_skipped", reason);
           warn(`skipped (${reason}): ${rel} [${detail}]`);
           result = "skipped";
         }
@@ -1822,10 +1648,7 @@ async function runEngineBody(): Promise<void> {
         const moved = await moveToCategory(category, `move`);
         await markRunTouch(Number(row.id), runRowId);
         const kind = moved.sourceMissing ? "source_missing" : errorKind;
-        await store.run(
-          "UPDATE archives SET status='failed', error_kind=?, updated_at=? WHERE id=?",
-          [kind, now(), row.id],
-        );
+        await setArchiveStatus(row.id, "failed", kind);
         fail(
           `${errorKind}: ${rel}`,
           detail || `$ ${moved.command}\n${moved.tail.join("\n")}`.trim(),
@@ -1839,24 +1662,15 @@ async function runEngineBody(): Promise<void> {
         await markRunTouch(Number(row.id), runRowId);
         job.skipArchive = false;
         if (moved.sourceMissing) {
-          await store.run(
-            "UPDATE archives SET status='failed', error_kind='source_missing', updated_at=? WHERE id=?",
-            [now(), row.id],
-          );
+          await setArchiveStatus(row.id, "failed", "source_missing");
           warn(`source missing while finalizing archive: ${rel}`);
           result = "failed";
         } else if (moved.code !== 0) {
-          await store.run(
-            "UPDATE archives SET status='failed', error_kind='other', updated_at=? WHERE id=?",
-            [now(), row.id],
-          );
+          await setArchiveStatus(row.id, "failed", "other");
           fail(`category move failed: ${rel}`, `$ ${moved.command}\n${moved.tail.join("\n")}`.trim());
           result = "failed";
         } else {
-          await store.run(
-            "UPDATE archives SET status='done', error_kind=NULL, updated_at=? WHERE id=?",
-            [now(), row.id],
-          );
+          await setArchiveStatus(row.id, "done", null);
           logger.info(`done: ${rel}`);
           result = "done";
         }
@@ -1979,7 +1793,6 @@ async function runEngineBody(): Promise<void> {
               tmp,
               (p, size) => addArchiveEntry(exStats, p, size),
               false,
-              {},
               ref,
             );
             setStage("");
@@ -2027,10 +1840,7 @@ async function runEngineBody(): Promise<void> {
                   runRowId,
                 );
                 if (placed) {
-                  await store.run(
-                    "UPDATE archives SET status='awaiting_review', error_kind=NULL, updated_at=? WHERE id=?",
-                    [now(), row.id],
-                  );
+                  await setArchiveStatus(row.id, "awaiting_review", null);
                   await markRunTouch(Number(row.id), runRowId);
                   logger.info(`awaiting review: ${rel}`);
                   result = "done";
@@ -2080,10 +1890,12 @@ async function runEngineBody(): Promise<void> {
             "archive already moved to its category; finalized as done",
           );
           if (!settledInCategory) {
-            await store.run(
-              "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=? AND status NOT IN ('done','skipped')",
-              [now(), row.id],
-            );
+            await setArchiveStatus(row.id, "queued", null, [
+              "done",
+              "auto_skipped",
+              "partially_extracted",
+              "failed",
+            ]);
           }
           await markRunTouch(Number(row.id), runRowId);
           if (settledInCategory) {
@@ -2108,10 +1920,12 @@ async function runEngineBody(): Promise<void> {
         if (engineState.forceStop) {
           await purgeTmp("hard stop");
           if (!settledInCategory) {
-            await store.run(
-              "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE id=? AND status NOT IN ('done', 'skipped')",
-              [now(), row.id],
-            );
+            await setArchiveStatus(row.id, "queued", null, [
+              "done",
+              "auto_skipped",
+              "partially_extracted",
+              "failed",
+            ]);
           }
             await markRunTouch(Number(row.id), runRowId);
           job.status = settledInCategory ? "done" : "queued";
@@ -2254,7 +2068,6 @@ async function runEngineBody(): Promise<void> {
     engineState.activity = "";
     engineState.stopRequested = false;
     engineState.forceStop = false;
-    engineState.skipListing = false;
     engineState.archiveInFlight = false;
   }
 }

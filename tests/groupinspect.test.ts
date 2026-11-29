@@ -97,6 +97,8 @@ beforeEach(async () => {
   delete process.env.RCLONE_STUB_TORRENT_STEMS;
   delete process.env.RCLONE_STUB_EMPTY_STEMS;
   await db!.store.run("DELETE FROM archives");
+  await db!.store.run("DELETE FROM archive_listing_items");
+  await db!.store.run("DELETE FROM archive_listings");
   await db!.store.run("DELETE FROM runs");
   await setSetting("scan_cache_state", "incomplete");
   await setSetting("scan_cache_key", "");
@@ -136,7 +138,7 @@ test("first archive classified as website closes the gate for the whole group", 
   const rows = await db!.store.query<{ path: string; status: string; error_kind: string | null }>(
     "SELECT path, status, error_kind FROM archives ORDER BY path",
   );
-  expect(rows.map((r) => r.status)).toEqual(["skipped", "skipped"]);
+  expect(rows.map((r) => r.status)).toEqual(["auto_skipped", "auto_skipped"]);
   expect(rows.map((r) => r.error_kind)).toEqual(["website", "website"]);
   const log = readLog();
   // Both were pre-inspected; nothing was extracted first.
@@ -207,7 +209,7 @@ test("post-extraction inspection skips a website dump among the rest of the seri
   );
   expect(rows.map((r) => [r.path, r.status, r.error_kind])).toEqual([
     ["set/dump1.zip", "done", null],
-    ["set/dump2.zip", "skipped", "website"],
+    ["set/dump2.zip", "auto_skipped", "website"],
   ]);
   const log = readLog();
   expect(log).toContain("/rclone-extractor-app/website_dumps/set/dump2.zip");
@@ -225,7 +227,7 @@ test("post-extraction inspection skips a torrent collection among the rest of th
   );
   expect(rows.map((r) => [r.path, r.status, r.error_kind])).toEqual([
     ["set/tor1.zip", "done", null],
-    ["set/tor2.zip", "skipped", "torrent"],
+    ["set/tor2.zip", "auto_skipped", "torrent"],
   ]);
   expect(readLog()).toContain("/rclone-extractor-app/torrent_dumps/set/tor2.zip");
 }, 10_000);
@@ -263,12 +265,12 @@ test("group state is per run and does not leak across runs", async () => {
   resetLogs();
   await runEngine();
   expect(countOccurrences(readLog(), "archive list")).toBe(1);
-  // Done archives are re-queued on the next run (existing behavior); the
-  // grouping rule must be recomputed, so the first archive of the series is
-  // pre-inspected again instead of "already handled" being remembered.
+  // A later run with new paths in the same directory must pre-inspect its own
+  // series anchor; completed archives are never re-queued, so use fresh paths.
+  process.env.RCLONE_STUB_SCAN =
+    "./set/pack3.zip;100000\n./set/pack4.zip;100000\n";
   resetLogs();
-  await setSetting("scan_cache_state", "incomplete");
-  await setSetting("scan_cache_key", "");
+  engineState.regenerateListing = true;
   await runEngine();
   expect(countOccurrences(readLog(), "archive list")).toBe(1);
 }, 15_000);

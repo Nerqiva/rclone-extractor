@@ -102,6 +102,8 @@ afterEach(async () => {
   engineState.runId = 0;
   rmSync(join(dataDir, "promote_fail"), { force: true });
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM runs");
 });
 
@@ -251,7 +253,7 @@ test("an idle accept applies the decision without waiting for a run", async () =
     [id],
   );
   expect(row?.review_state).toBe("applied");
-  expect(row?.status).toBe("done");
+  expect(row?.status).toBe("partially_extracted");
   expect(row?.error_kind).toBeNull();
 });
 

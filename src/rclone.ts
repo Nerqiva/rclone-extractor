@@ -163,12 +163,6 @@ export type ListOutcome = Outcome & {
   streamError?: string;
 };
 
-/** Client-side scan-listing filters pushed into `lsf` args (bytes). */
-export type ScanListFilter = {
-  minSizeBytes?: number;
-  maxSizeBytes?: number;
-};
-
 export type ArchiveListOutcome = Outcome & {
   streamError?: string;
 };
@@ -675,17 +669,15 @@ export class Rclone {
       rel: string,
       size: number,
     ) => boolean | void | Promise<boolean | void>,
-    filter: ScanListFilter = {},
   ): Promise<ListOutcome> {
-    return this.listPath(this.root, onFile, true, filter);
+    return this.listPath(this.root, onFile, true);
   }
 
   /**
    * List the files under `path` (absolute, or relative to the scan root)
-   * with `lsf --files-only`. Used for both the scan listing (archive-name
-   * and size filter) and post-extraction inspection of a temp tree (no
-   * filter). The filter arguments only reach the scan listing: the
-   * inspection listing must see every file to classify the tree.
+   * with `lsf --files-only`. The scan listing includes archive names but
+   * never size limits: limits are applied when the queue is built, so the
+   * same listing can be reused with different settings.
    */
   async listPath(
     path: string,
@@ -694,7 +686,6 @@ export class Rclone {
       size: number,
     ) => boolean | void | Promise<boolean | void>,
     filterArchives = false,
-    scanFilter: ScanListFilter = {},
     ref?: RcloneRef,
   ): Promise<ListOutcome> {
     const args = [
@@ -720,10 +711,6 @@ export class Rclone {
       for (const pattern of archiveIncludePatterns()) {
         args.push("--include", pattern);
       }
-      const min = Math.floor(scanFilter.minSizeBytes ?? 0);
-      const max = Math.floor(scanFilter.maxSizeBytes ?? 0);
-      if (Number.isFinite(min) && min > 0) args.push("--min-size", `${min}B`);
-      if (Number.isFinite(max) && max > 0) args.push("--max-size", `${max}B`);
     }
     const command = this.announce(args);
     const proc = spawnBinary(this.bin, args, {

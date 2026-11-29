@@ -133,8 +133,10 @@ test("Configuration page renders the sectioned plain-English form", async () => 
   expect(body).toContain("scan_root"); // stored key stays visible
   expect(body).toContain("App directory");
   expect(body).toContain('name="rclone_extractor_app_dir"');
-  expect(body).toContain('name="reuse_scan"');
-  expect(body).toContain("Reuse stored listing");
+  expect(body).not.toContain('name="reuse_scan"');
+  expect(body).toContain('name="listing_retention_days"');
+  expect(body).toContain("Listing retention");
+  expect(body).toContain("Regenerate listing");
   expect(body).toMatch(/name="concurrency"[^>]*step="1"/);
   expect(body).toContain("App version");
   expect(body).toContain(`<code>${VERSION}</code>`);

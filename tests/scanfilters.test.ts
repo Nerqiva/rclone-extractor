@@ -204,15 +204,15 @@ exit 0
   await runEngine();
 });
 
-test("lsf is spawned with fast-list, ignore-case, includes and byte size filters", () => {
+test("lsf is spawned without size filters; the app stores every listed archive", () => {
   expect(existsSync(argvMarker)).toBe(true);
   const argv = readFileSync(argvMarker, "utf8");
   expect(argv).toContain("--fast-list");
   expect(argv).toContain("--ignore-case");
   expect(argv).toContain("--include *.zip");
   expect(argv).toContain("--include *.tar.gz");
-  expect(argv).toContain(`--min-size ${MB}B`);
-  expect(argv).toContain(`--max-size ${5 * MB}B`);
+  expect(argv).not.toContain("--min-size");
+  expect(argv).not.toContain("--max-size");
   // RcloneX formats are always included now.
   expect(argv).toContain("*.rar");
   expect(argv).toContain("*.iso");
@@ -227,7 +227,13 @@ test("archives at exactly the size limits are kept", async () => {
   expect(byPath.get("limit.zip")).toBe("done");
 });
 
-test("out-of-range and non-archive files are still dropped in-app", async () => {
+test("out-of-range and non-archive files are stored in the listing but not queued", async () => {
+  const listed = await db!.store.query<{ path: string }>(
+    "SELECT path FROM archive_listing_items",
+  );
+  expect(listed.some((r) => r.path === "toobig.zip")).toBe(true);
+  expect(listed.some((r) => r.path === "toosmall.zip")).toBe(true);
+  expect(listed.some((r) => r.path === "notes.txt")).toBe(false);
   const rows = await db!.store.query<{ path: string }>(
     "SELECT path FROM archives",
   );
@@ -236,11 +242,11 @@ test("out-of-range and non-archive files are still dropped in-app", async () => 
   expect(rows.some((r) => r.path === "notes.txt")).toBe(false);
 });
 
-test("run log records the listing filters line", async () => {
+test("run log records that listing ran without size filters", async () => {
   const main = await readAll({
     scope: "run",
     refId: engineState.runId,
     kind: "main",
   });
-  expect(main.some((line) => line.includes("listing filters:"))).toBe(true);
+  expect(main.some((line) => line.includes("listing archives without size filters"))).toBe(true);
 });

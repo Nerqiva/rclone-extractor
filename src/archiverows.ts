@@ -38,8 +38,9 @@ export async function readArchiveLogRows(runId: number): Promise<ArchiveLogRow[]
 const pill_classes: Record<string, [string, string]> = {
   done: ["ok", "done"],
   failed: ["err", "failed"],
-  skipped: ["warn", "skipped"],
-  extracting: ["warn", "extracting"],
+  auto_skipped: ["warn", "auto-skipped"],
+  processing: ["warn", "processing"],
+  partially_extracted: ["warn", "partially extracted"],
   deleted: ["", "in category"],
   awaiting_review: ["warn", "awaiting review"],
   queued: ["", "queued"],

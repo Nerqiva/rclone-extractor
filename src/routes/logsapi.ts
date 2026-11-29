@@ -67,7 +67,7 @@ function categoryForRow(row: archive_download_row): Category | null {
   }
   if (row.status === "deleted") return "protected_archives";
   const kind = String(row.error_kind ?? "");
-  if (row.status === "skipped" || skip_error_kinds.has(kind)) {
+  if (row.status === "auto_skipped" || skip_error_kinds.has(kind)) {
     return categoryForSkip(kind as Parameters<typeof categoryForSkip>[0]);
   }
   if (row.status === "failed") {

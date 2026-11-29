@@ -99,9 +99,9 @@ test("website dumps and torrent collections move into their categories after ext
   const byPath = new Map(rows.map((r) => [r.path, { status: r.status, errorKind: r.error_kind }]));
   expect(byPath.get("normal.rar")?.status).toBe("done");
   expect(byPath.get("normal.rar")?.errorKind).toBeNull();
-  expect(byPath.get("site.rar")?.status).toBe("skipped");
+  expect(byPath.get("site.rar")?.status).toBe("auto_skipped");
   expect(byPath.get("site.rar")?.errorKind).toBe("website");
-  expect(byPath.get("tor.rar")?.status).toBe("skipped");
+  expect(byPath.get("tor.rar")?.status).toBe("auto_skipped");
   expect(byPath.get("tor.rar")?.errorKind).toBe("torrent");
 
   const rxLog = readLog(rclonexLog);

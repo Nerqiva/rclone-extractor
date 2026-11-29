@@ -87,7 +87,7 @@ pages.get("/config", async (c) => {
     <fieldset class="bare-fieldset"${dis}>
     <form id="export-form" method="post" action="/export">
       <input type="hidden" name="csrf_token" value="${esc(csrf ?? "")}">
-      <label class="check"><input type="checkbox" name="include_rclone" value="1"> include secrets (rclone.conf, database_url, archive password) ${info("Exports contain unencrypted secrets. Only tick it if you store backups somewhere safe.", "include secrets")}</label>
+      <label class="check setting-toggle"><span class="toggle-control"><input type="checkbox" name="include_rclone" value="1"><span class="toggle-track" aria-hidden="true"></span></span><span>include secrets (rclone.conf, database_url, archive password) ${info("Exports contain unencrypted secrets. Only tick it if you store backups somewhere safe.", "include secrets")}</span></label>
       <button class="btn" type="submit" data-loading-label="Exporting…"><span class="spinner" aria-hidden="true"></span><span class="btn-label">Export JSON</span></button>
     </form>
     <form id="import-form" style="margin-top:14px" method="post" action="/import" enctype="multipart/form-data">

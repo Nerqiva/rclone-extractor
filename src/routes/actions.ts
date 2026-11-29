@@ -5,7 +5,6 @@ import {
   runEngine,
   stopEngine,
   forceStopEngine,
-  requestSkipListing,
   requestSkipInspection,
   requestSkipArchive,
   setQueuedSkip,
@@ -23,6 +22,7 @@ import { parseTmpDir, tmpRootPath, tmp_dir } from "../tmpdir";
 import { loadTmpDirSettings } from "../tmpsweep";
 import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "../appdir";
 import { requestReviewDecision } from "../db";
+import { parseRetentionDays, setArchiveStatus } from "../listing";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { controlsFragment, configForm, queueSkipButton } from "../views";
 import { progressPanel } from "./dashboard";
@@ -49,14 +49,18 @@ export const actions = new Hono();
 
 let startClaimed = false;
 
-actions.post("/run/start", async (c) => {
+async function startRun(c: Context, retryFailed: boolean) {
   if (!engineState.running && !engineState.starting && !startClaimed) {
     startClaimed = true;
     try {
-      await store.run(
-        "UPDATE archives SET status='queued', error_kind=NULL, updated_at=? WHERE status='failed'",
-        [new Date().toISOString()],
-      );
+      if (retryFailed) {
+        const failed = await store.query<{ id: number | string }>(
+          "SELECT id FROM archives WHERE status='failed'",
+        );
+        for (const row of failed) {
+          await setArchiveStatus(Number(row.id), "queued", null);
+        }
+      }
       await setSetting("cancel", "0");
       // Settle the rclone.conf working copy up front so a read-only DATA_DIR
       // reports a read-only DATA_DIR in a toast on this response.
@@ -79,7 +83,10 @@ actions.post("/run/start", async (c) => {
     }
   }
   return c.html(controlsFragment(), 200, toastTriggerHeaders("A task is already running.", "err"));
-});
+}
+
+actions.post("/run/start", (c) => startRun(c, false));
+actions.post("/run/retry-failed", (c) => startRun(c, true));
 
 actions.post("/run/stop", async (c) => {
   const form = await c.req.formData().catch(() => null);
@@ -110,8 +117,7 @@ actions.post("/run/skip", async (c) => {
   const id = idRaw === null || idRaw === undefined ? undefined : Number(idRaw);
   const archiveId = Number.isInteger(id) && (id as number) > 0 ? (id as number) : undefined;
   let ok = false;
-  if (target === "listing") ok = requestSkipListing();
-  else if (target === "inspection") ok = requestSkipInspection(archiveId);
+  if (target === "inspection") ok = requestSkipInspection(archiveId);
   else if (target === "archive") ok = requestSkipArchive(archiveId);
   if (!ok) {
     // The card lives in the progress panel; a failed skip must not swap a
@@ -124,12 +130,10 @@ actions.post("/run/skip", async (c) => {
     );
   }
   const msg =
-    target === "listing"
-      ? "Listing skipped. Building the queue from stored archives."
-      : target === "inspection"
-        ? "Inspection skipped. Extracting this archive."
-        : "Archive skipped. It stays queued for the next run.";
-  // A skip listing/inspection is a control change; a skip archive is a job
+    target === "inspection"
+      ? "Inspection skipped. Extracting this archive."
+      : "Archive skipped. It stays queued for the next run.";
+  // A skip inspection is a control change; a skip archive is a job
   // change, so its response refreshes the progress panel that owns the card.
   const fragment = target === "archive" ? await progressPanel() : controlsFragment();
   return c.html(fragment, 200, toastTriggerHeaders(msg));
@@ -173,6 +177,7 @@ const setting_keys = [
   "concurrency",
   "retry_cooldown_seconds",
   "max_archive_size",
+  "listing_retention_days",
   "sort_by",
   "sort_dir",
   app_dir_setting_key,
@@ -416,6 +421,7 @@ actions.post("/config", async (c) => {
     if (key === "tmp_dir") continue;
     if (key === app_dir_setting_key) continue;
     if (key === "max_archive_size") continue;
+    if (key === "listing_retention_days") continue; // stored normalized below
     if (key === "concurrency") continue; // stored normalized below
     if (key === "retry_cooldown_seconds") continue; // stored normalized below
     const value = form.get(key);
@@ -435,13 +441,34 @@ actions.post("/config", async (c) => {
   if (cooldownStored !== undefined) {
     await setSetting("retry_cooldown_seconds", cooldownStored);
   }
+  const retentionRaw =
+    form.get("listing_retention_days") === null
+      ? undefined
+      : String(form.get("listing_retention_days") ?? "").trim();
+  let retentionStored: string | undefined;
+  if (retentionRaw !== undefined) {
+    if (retentionRaw === "") {
+      retentionStored = "7";
+    } else {
+      const days = parseRetentionDays(retentionRaw);
+      if (days === null) {
+        return c.html(
+          await configForm(
+            `<p class="note err">listing_retention_days must be a whole number of days between 0 and 3650 (0 disables cleanup).</p>`,
+          ),
+          200,
+          toastTriggerHeaders("listing_retention_days is invalid", "err"),
+        );
+      }
+      retentionStored = String(days);
+    }
+  }
+  if (retentionStored !== undefined) {
+    await setSetting("listing_retention_days", retentionStored);
+  }
   await setSetting(
     "auto_skip_known",
     form.get("auto_skip_known") !== null ? "1" : "0",
-  );
-  await setSetting(
-    "reuse_scan",
-    form.get("reuse_scan") !== null ? "1" : "0",
   );
   await setSetting(
     "rclonex_archive_password_enabled",
@@ -484,6 +511,17 @@ actions.post("/config", async (c) => {
     await configForm(`${warningNote}<p class="note" id="config-saved-note" tabindex="-1">${esc(savedNote)}</p>`),
     200,
     toastTriggerHeaders(engineState.running ? "Settings saved. Changes apply from the next run." : "Settings saved."),
+  );
+});
+
+// Explicit listing refresh: the flag is consumed by the next run, which
+// rescans the root and replaces the stored listing only on success.
+actions.post("/config/listing-regenerate", async (c) => {
+  engineState.regenerateListing = true;
+  return c.html(
+    await configForm(`<p class="note" id="config-saved-note" tabindex="-1">The archive listing will be rebuilt at the next run. Existing processing statuses are kept for archives still present.</p>`),
+    200,
+    toastTriggerHeaders("Listing will be rebuilt at the next run."),
   );
 });
 
@@ -653,11 +691,11 @@ async function wipeEverything(): Promise<string> {
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM runs");
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM scan_listing");
-  await resetSequences(["archives", "runs", "log_lines"]);
+  await resetSequences(["archives", "runs", "log_lines", "archive_listings"]);
   await setSetting("last_run_id", "0");
-  await setSetting("scan_cache_state", "incomplete");
-  await setSetting("scan_listing_ready", "0");
   try {
     return tempPurgeNote(await purgeAppTempDirs());
   } catch (e) {

@@ -174,6 +174,8 @@ test("clear queues is allowed while running and keeps run count, history and cac
   await store.run("DELETE FROM log_lines WHERE scope='run'");
   await store.run("DELETE FROM runs WHERE id = ?", [id]);
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
 });
 
 test("clear logs wipes logs and errors but keeps runs and archives", async () => {

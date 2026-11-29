@@ -40,6 +40,8 @@ test("retention removes at most one bounded batch of the oldest rows", async () 
 test("retention never deletes log lines belonging to an active run", async () => {
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM runs");
   const ts = new Date().toISOString();
   await store.run("INSERT INTO runs(id, started_at, total) VALUES(1, ?, 0)", [ts]);

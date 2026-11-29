@@ -154,6 +154,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM archives");
+  await store.run("DELETE FROM archive_listing_items");
+  await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM runs");
   for (const name of [
     "fail_extract", "fail_move", "fail_moveto", "extract_err",
@@ -224,7 +226,7 @@ test("a password failure skips immediately without a retry", async () => {
   writeMark("extract_err", "password required");
   await runEngine();
 
-  expect(await archiveRow("one.zip")).toEqual({ status: "skipped", errorKind: "password" });
+  expect(await archiveRow("one.zip")).toEqual({ status: "auto_skipped", errorKind: "password" });
   expect(count(readLog(rclonexLog), "archive extract")).toBe(1);
   expect(await runLogText()).not.toContain("retry 1/3");
 });
@@ -235,7 +237,7 @@ test("a website skip after extraction is not retried", async () => {
   writeMark("list_out", "./index.html;100\n./style.css;100\n");
   await runEngine();
 
-  expect(await archiveRow("site.rar")).toEqual({ status: "skipped", errorKind: "website" });
+  expect(await archiveRow("site.rar")).toEqual({ status: "auto_skipped", errorKind: "website" });
   expect(count(readLog(rclonexLog), "archive extract")).toBe(1);
   expect(await runLogText()).not.toContain("retry 1/3");
 });

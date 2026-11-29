@@ -82,5 +82,5 @@ test("stdout native errors still classify the archive as password", async () => 
   const row = await db!.store.get1<{ error_kind: string; status: string }>(
     "SELECT error_kind, status FROM archives WHERE path='locked.zip'",
   );
-  expect({ ...row }).toMatchObject({ status: "skipped", error_kind: "password" });
+  expect({ ...row }).toMatchObject({ status: "auto_skipped", error_kind: "password" });
 });

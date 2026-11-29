@@ -40,10 +40,7 @@ const defaults: Record<string, string> = {
   rclonex_archive_password: "",
   rclonex_archive_buffer_size: "16777216",
   auto_skip_known: "1",
-  reuse_scan: "0",
-  scan_cache_key: "",
-  scan_cache_state: "incomplete",
-  scan_listing_ready: "0",
+  listing_retention_days: "7",
 };
 
 export const importable_setting_keys = new Set<string>([
@@ -95,6 +92,8 @@ async function initDbOnce(): Promise<void> {
   await migrateArchivesReviewColumns();
   await migrateArchivesStatusIndex();
   await migrateScanListing();
+  await migrateArchiveListings();
+  await migrateStatusNames();
   await migrateRemoteFlags();
 
   const seen = new Set<string>();
@@ -348,6 +347,37 @@ async function migrateScanListing(): Promise<void> {
   );
 }
 
+async function migrateArchiveListings(): Promise<void> {
+  const tables =
+    store.backend() === "postgres"
+      ? [
+          "CREATE TABLE IF NOT EXISTS archive_listings(id BIGSERIAL PRIMARY KEY, scan_root TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, next_index INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+          "CREATE TABLE IF NOT EXISTS archive_listing_items(archive_id TEXT PRIMARY KEY, listing_id BIGINT NOT NULL, path TEXT NOT NULL, size BIGINT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+        ]
+      : [
+          "CREATE TABLE IF NOT EXISTS archive_listings(id INTEGER PRIMARY KEY AUTOINCREMENT, scan_root TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, next_index INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+          "CREATE TABLE IF NOT EXISTS archive_listing_items(archive_id TEXT PRIMARY KEY, listing_id INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'queued', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+        ];
+  for (const sql of tables) await store.run(sql);
+  await store.run(
+    "CREATE INDEX IF NOT EXISTS idx_listing_items_listing ON archive_listing_items(listing_id, path)",
+  );
+  await store.run(
+    "CREATE INDEX IF NOT EXISTS idx_listings_updated ON archive_listings(updated_at)",
+  );
+}
+
+async function migrateStatusNames(): Promise<void> {
+  await store.run("UPDATE archives SET status='processing' WHERE status='extracting'");
+  await store.run("UPDATE archives SET status='auto_skipped' WHERE status='skipped'");
+  await store.run(
+    "UPDATE archives SET status='partially_extracted' WHERE status='done' AND review_state='applied' AND review_decision='accept'",
+  );
+  await store.run(
+    "DELETE FROM settings WHERE key IN ('reuse_scan', 'scan_cache_key', 'scan_cache_state', 'scan_listing_ready')",
+  );
+}
+
 async function migrateRclonexArchiveBufferSize(): Promise<void> {
   const rows = await store.query<{ key: string; value: string }>(
     "SELECT key, value FROM settings WHERE key IN ('rclonex_window_size_enabled', 'rclonex_window_size', 'rclonex_archive_buffer_size')",
@@ -524,15 +554,61 @@ export async function claimReviewDecision(id: number): Promise<boolean> {
   return row !== null;
 }
 
+function mirrorListingStatus(id: number, status: string, ts: string): Promise<void> {
+  return store.run(
+    "UPDATE archive_listing_items SET status = ?, updated_at = ? WHERE path = (SELECT path FROM archives WHERE id = ?)",
+    [status, ts, id],
+  );
+}
+
 export async function markReviewApplied(
   id: number,
   status: string,
   errorKind: string | null,
 ): Promise<void> {
+  const ts = new Date().toISOString();
   await store.run(
     "UPDATE archives SET review_state = 'applied', status = ?, error_kind = ?, updated_at = ? WHERE id = ? AND review_state = 'applying'",
-    [status, errorKind, new Date().toISOString(), id],
+    [status, errorKind, ts, id],
   );
+  await mirrorListingStatus(id, status, ts);
+}
+
+/** One write path for a processing status, mirrored onto the listing item. */
+export async function setArchiveStatus(
+  id: number,
+  status: string,
+  errorKind?: string | null,
+  onlyIfStatusNotIn: string[] = [],
+): Promise<boolean> {
+  const ts = new Date().toISOString();
+  return store.transaction(async (tx) => {
+    if (onlyIfStatusNotIn.length > 0) {
+      const ph = onlyIfStatusNotIn.map(() => "?").join(", ");
+      const current = await tx.get1<{ status: string }>(
+        `SELECT status FROM archives WHERE id = ? AND status NOT IN (${ph})`,
+        [id, ...onlyIfStatusNotIn],
+      );
+      if (!current) return false;
+    }
+    if (errorKind === undefined) {
+      await tx.run("UPDATE archives SET status = ?, updated_at = ? WHERE id = ?", [
+        status,
+        ts,
+        id,
+      ]);
+    } else {
+      await tx.run(
+        "UPDATE archives SET status = ?, error_kind = ?, updated_at = ? WHERE id = ?",
+        [status, errorKind, ts, id],
+      );
+    }
+    await tx.run(
+      "UPDATE archive_listing_items SET status = ?, updated_at = ? WHERE path = (SELECT path FROM archives WHERE id = ?)",
+      [status, ts, id],
+    );
+    return true;
+  });
 }
 
 const review_claim_ttl_ms = 2 * 60 * 1000;

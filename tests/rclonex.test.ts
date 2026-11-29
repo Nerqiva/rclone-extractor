@@ -6,6 +6,7 @@ import { join } from "node:path";
 let db:
   | typeof import("../src/db")
   | null = null;
+let engine: typeof import("../src/engine");
 let runEngine: typeof import("../src/engine").runEngine;
 let setSetting: typeof import("../src/db").setSetting;
 let rcloneLog: string;
@@ -78,11 +79,14 @@ ${common}`;
   await setSetting("min_archive_size", "0");
   await setSetting("max_archive_size", "0");
 
-  const eng = await import("../src/engine");
-  runEngine = eng.runEngine;
+  engine = await import("../src/engine");
+  runEngine = engine.runEngine;
 });
 
 beforeEach(async () => {
+  await db!.store.run("DELETE FROM archives");
+  await db!.store.run("DELETE FROM archive_listing_items");
+  await db!.store.run("DELETE FROM archive_listings");
   await setSetting("scan_cache_key", "");
   await setSetting("scan_cache_state", "incomplete");
 });
@@ -125,6 +129,7 @@ test("all extraction uses rclonex when enabled; only first multivolume volume is
 
 test("inspection is skipped for rclonex formats by default, kept for zip", async () => {
   resetLogs();
+  engine.engineState.regenerateListing = true;
   await runEngine();
   const rxLog = readLog(rclonexLog);
   const rcLog = readLog(rcloneLog);
@@ -134,6 +139,7 @@ test("inspection is skipped for rclonex formats by default, kept for zip", async
 
 test("a count-only archive list runs for RAR/7Z/ZIP but never for ISO", async () => {
   resetLogs();
+  engine.engineState.regenerateListing = true;
   await runEngine();
   const rxLog = readLog(rclonexLog);
   const rcLog = readLog(rcloneLog);
@@ -163,6 +169,7 @@ test("rclonex flags land on the extraction command line", async () => {
   await setSetting("rclonex_archive_buffer_size", "4194304");
   await setSetting("rclonex_archive_password_enabled", "1");
   await setSetting("rclonex_archive_password", "hunter2");
+  engine.engineState.regenerateListing = true;
   await runEngine();
   const rxLog = readLog(rclonexLog);
   expect(rxLog).toContain("--archive-window-size 4194304");
@@ -184,6 +191,8 @@ test("rclonex flags land on the extraction command line", async () => {
 
 test("when rclonex is disabled the rar/7z/iso formats are not queued", async () => {
   await db!.store.run("DELETE FROM archives");
+  await db!.store.run("DELETE FROM archive_listing_items");
+  await db!.store.run("DELETE FROM archive_listings");
   resetLogs();
   await runEngine();
   const rows = await db!.store.query<{ path: string }>(

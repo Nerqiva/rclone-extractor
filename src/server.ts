@@ -3,6 +3,7 @@ import { serveStatic } from "hono/bun";
 import { APP_PASSWORD, BIND, PORT } from "./config";
 import { initDb, store, getSetting } from "./db";
 import { recoverStale, finalizeCurrentRun } from "./engine";
+import { cleanupExpiredListings, parseRetentionDays } from "./listing";
 import { liveRunIds } from "./runs";
 import { checkRclone, checkRclonex, Rclone, killActiveProcs } from "./rclone";
 import { tmpRootPath } from "./tmpdir";
@@ -41,6 +42,14 @@ async function bootChecks(): Promise<void> {
     console.warn(
       `rclonex not runnable: ${rclonexHealth.detail}. RAR/7Z/ISO extraction will fail`,
     );
+  }
+
+  try {
+    const days = parseRetentionDays(await getSetting("listing_retention_days", "7")) ?? 7;
+    const purged = await cleanupExpiredListings(days);
+    if (purged > 0) console.log(`boot: purged ${purged} expired archive listing(s)`);
+  } catch (e) {
+    console.warn(`boot: listing retention failed: ${String(e)}`);
   }
 
   const resume = (await getSetting("resume", "1")) === "1";

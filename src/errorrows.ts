@@ -108,8 +108,7 @@ export function renderFailureCards(rows: ErrorRow[]): string {
   const failures = rows.filter((r) => !isInformationalKind(r.error_kind));
   const notice = capNotice(rows.length, 500, "archives with errors");
   if (!failures.length) return `${notice}${emptyState("<p>No failed archives.</p>")}`;
-  // /run/start already requeues failed rows before launching the engine.
-  const retry = `<div class="retry-bar"><form hx-post="/run/start" hx-swap="none"><button class="btn small primary" type="submit" title="Re-queue failed archives for another run">Retry failed archives</button></form></div>`;
+  const retry = `<div class="retry-bar"><form hx-post="/run/retry-failed" hx-swap="none"><button class="btn small primary" type="submit" title="Re-queue failed archives for another run">Retry failed archives</button></form></div>`;
   return `${notice}${retry}<div class="error-grid">${failures.map(errorCard).join("")}</div>`;
 }
 

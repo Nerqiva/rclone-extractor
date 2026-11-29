@@ -39,7 +39,7 @@ test("archive rows surface retry and cooldown from live job state", async () => 
     id: 7,
     path: "incoming/a.zip",
     size: 10,
-    status: "extracting",
+    status: "processing",
     error_kind: null,
     updated_at: new Date().toISOString(),
     parts: "[]",

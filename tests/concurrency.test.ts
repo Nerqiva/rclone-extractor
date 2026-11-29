@@ -150,6 +150,8 @@ beforeEach(async () => {
   delete process.env.RCLONE_STUB_FAIL;
   process.env.RCLONE_STUB_SLEEP = "0.12";
   await db!.store.run("DELETE FROM archives");
+  await db!.store.run("DELETE FROM archive_listing_items");
+  await db!.store.run("DELETE FROM archive_listings");
   await db!.store.run("DELETE FROM runs");
   await setSetting("scan_cache_state", "incomplete");
   await setSetting("scan_cache_key", "");
@@ -517,7 +519,7 @@ test("the archives tab renders live phase and a bar for in-flight rows", async (
         id: 7,
         path: "dir/archive.zip",
         size: 100,
-        status: "extracting",
+        status: "processing",
         error_kind: null,
         updated_at: new Date().toISOString(),
         parts: "[]",

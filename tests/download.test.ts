@@ -108,7 +108,7 @@ afterEach(() => {
   engineState.running = false;
 });
 
-async function insertArchive(path = "protected.7z", status = "skipped"): Promise<number> {
+async function insertArchive(path = "protected.7z", status = "auto_skipped"): Promise<number> {
   const created = new Date().toISOString();
   return store.insertReturningId(
     "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at) VALUES(?, ?, ?, 'password', ?, ?)",
@@ -247,7 +247,7 @@ test("delete is refused while that archive streams a download", async () => {
       "SELECT status FROM archives WHERE id = ?",
       [id],
     );
-    expect(row?.status).toBe("skipped");
+    expect(row?.status).toBe("auto_skipped");
   } finally {
     unregister();
   }

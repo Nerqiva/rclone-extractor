@@ -40,7 +40,7 @@ async function seedRunWithArchives(): Promise<{ runId: number; a: number; b: num
     [created, created, runId],
   );
   const b = await store.insertReturningId(
-    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at, last_run_id) VALUES('incoming/beta.rar', 200, 'skipped', 'website', ?, ?, ?)",
+    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at, last_run_id) VALUES('incoming/beta.rar', 200, 'auto_skipped', 'website', ?, ?, ?)",
     [created, created, runId],
   );
   // Untagged archive (another run / never processed).

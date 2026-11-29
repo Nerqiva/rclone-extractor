@@ -88,14 +88,15 @@ scan  →  extract  →  promote  →  categorize
   (bytes/speed/ETA) for transfer commands (extract / move / moveto), an
   indeterminate sweeping bar for the rest (lsf, archive list, purge).
   Updates every second without a page reload.
-- **Skip controls**. Skip the listing stage, the current archive's
-  inspection, or the current archive entirely. Skips are temporary, this run
-  only, and never persist; a skipped archive stays queued for the next run.
-- **Reusable stored listing**. Every completed scan stores its archive list
-  in the database. The optional `reuse_scan` setting skips the remote listing
-  and rebuilds the queue from that stored list when the scan root is
-  unchanged. It is off by default; a changed root or a missing snapshot falls
-  back to a fresh scan.
+- **Skip controls**. Skip the current archive's inspection or the current
+  archive entirely. Skips are temporary, this run only, and never persist; a
+  skipped archive stays eligible for the next run.
+- **Database-driven listing**. One archive listing is stored per scan root,
+  with `archive_id` values like `abc-0`, `abc-1`. A new root is listed
+  automatically; an existing root reuses the stored list until you choose
+  **Regenerate listing** in Configuration. Size limits are applied when the
+  queue is built, so they never require a new listing. Listings expire after
+  a configurable retention period.
 - **Mobile-friendly logs**. The log and error views are selectable text with
   Copy all / Copy selection / Select all / Download controls.
 - **Task-first interface**. Self-hosted Inter for navigation and controls,
@@ -105,7 +106,7 @@ scan  →  extract  →  promote  →  categorize
   Inter face and weight on every page, including Errors. The active nav item
   is marked by an underline rather than a filled box.
 - **Continue previous task**. Resumable runs. If the app crashes or is
-  restarted mid-job, archives stuck in *extracting* are automatically re-queued.
+  restarted mid-job, archives stuck in *processing* are automatically re-queued.
   Runs have an explicit outcome: a **user stop** ends as **Interrupted**, a
   **host/process stop** (deploy `SIGTERM`, SIGKILL, OOM, crash) ends as
   **Killed**, and an **app-caused error** ends as **Error** with an error code
@@ -264,7 +265,7 @@ TRUST_PROXY=0                          # 1 = trust X-Forwarded-For/X-Real-IP for
 
 > The remaining settings (`scan_root`, the per-command `*_extra_flags` fields,
 > `queue_max`, `concurrency`, `max_archive_size`, `min_archive_size`, `sort_by`,
-> `sort_dir`, `rclone_extractor_app_dir`, `resume`, `reuse_scan`) are configured on the
+> `sort_dir`, `rclone_extractor_app_dir`, `resume`, `listing_retention_days`) are configured on the
 > **Configuration** page and stored in the database. See the tables below.
 
 ---
@@ -280,7 +281,7 @@ is not affected. Specifically:
 
 - Everything the run uses is read once at its start and kept for its whole
   lifetime (`scan_root`, limits, sort order, `concurrency`,
-  `rclone_extractor_app_dir`, `tmp_dir`, `resume`, `reuse_scan`,
+  `rclone_extractor_app_dir`, `tmp_dir`, `resume`, `listing_retention_days`,
   `auto_skip_known`, all RcloneX settings, and every `*_extra_flags` field).
   Crash recovery reads `rclone_extractor_app_dir` from the saved run row, so a
   mid-run change cannot move the category check to another directory.
@@ -372,10 +373,10 @@ a later poll does not bring the button back.
 | `queue_max` | Maximum archives queued per run (default `500`). |
 | `concurrency` | Number of archives processed at the same time, `1`–`8` (default `1`). The scan and queue are still built serially; raising this runs that many extraction workers in parallel. Takes effect from the next run. |
 | `retry_cooldown_seconds` | Base wait before retrying a failed extract, promote (move) or category move (moveto), in whole seconds `0`–`86400` (default `60`). Each retry doubles it: 60s, 120s, 240s, for four attempts total. A skip request or hard stop ends the wait immediately and re-queues the archive; a soft stop waits it out. Password, website/torrent and other skip decisions are never retried. |
-| `min_archive_size` | Ignore archives smaller than this: they are never queued and are re-evaluated on every run. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
-| `max_archive_size` | Ignore archives larger than this: they are never queued and are re-evaluated on every run, so raising the limit takes effect immediately. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
-| `auto_skip_known` | Keep reappearing archives classified as a torrent or website dump skipped automatically (default on; they are never re-queued/re-inspected). Uncheck to re-inspect such reappearing archives on later runs. |
-| `reuse_scan` | Skip the remote listing and rebuild the queue from the stored listing (default off). Only applies when the scan root matches the one captured by the last completed scan. Changing the root, or having no stored listing, forces a fresh scan. |
+| `min_archive_size` | Ignore archives smaller than this when building the queue: they are re-evaluated on every run and never need a new listing. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
+| `max_archive_size` | Ignore archives larger than this when building the queue, so changing the limit takes effect on the next run without a listing. Entered in MB or GB (stored in bytes); `0` = no limit (default). |
+| `auto_skip_known` | Keep reappearing archives classified as a torrent or website dump skipped automatically (default on). Uncheck so those archives are queued again the next time the listing is generated or regenerated. |
+| `listing_retention_days` | Delete stored archive listings older than this many days on boot and before each scan (default `7`; `0` disables cleanup). Only listings are deleted; processing history and archives are kept. |
 | `rclonex_archive_password_enabled` + `rclonex_archive_password` | Password for encrypted RAR/7Z archives (multivolume sets included), off by default. It is exported as `RCLONE_ARCHIVE_PASSWORD` to rclonex during extraction, never passed in argv or written to the command log. The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
 | `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. `0` fetches only the requested span and retains nothing between reads, which can slow ZIP. Native 7z and RAR memory comes from the archive dictionary, not this flag. Budget the dictionary size plus 35 to 45 MiB. The 7-Zip 26.06 engine works with a 64 MiB dictionary on memory-limited systems, 128 MiB for a balance, and 512 MiB only when about 550 MiB of decompression RAM is available. The Configuration page asks for MB/GB. |
 | `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. Sorting covers the whole scan before `queue_max` selects the run, so a size sort can pick archives listed late. |
@@ -475,7 +476,7 @@ and shows a warning on the Configuration page.
 For each archive at `<ROOT>/<REL>`:
 
 ```
-list:    rclone lsf <ROOT> --recursive --files-only --format ps --separator ";" --fast-list --ignore-case --include "<each supported archive extension glob>" [--min-size <bytes>B] [--max-size <bytes>B]
+list:    rclone lsf <ROOT> --recursive --files-only --format ps --separator ";" --fast-list --ignore-case --include "<each supported archive extension glob>"
 inspect: rclone archive list <ROOT>/<REL> --files-only (skipped for RcloneX formats by default, always for ISO)
 extract: rclonex archive extract <ROOT>/<REL> <TMPDIR>/resume/<archiveid>/<stem> --stats 1s --stats-one-line --log-level INFO
          (with the configured --archive-* flags and --archive-skip-existing)
@@ -517,17 +518,15 @@ every stage up to the category move; it is hidden once that stage begins.
 The listing is spawned with `--fast-list` (fewer transactions on remotes that
 need it; a no-op where `lsf -R` already uses ListR), `--ignore-case` and one
 `--include` glob per supported archive extension (RAR/7z/ISO and split
-`name.7z.NNN` volumes), plus
-`--min-size`/`--max-size` (bytes, inclusive bounds) mirroring
-`min_archive_size`/`max_archive_size`. rclone applies the
-filters as objects stream in, so far fewer non-archive lines are streamed,
-parsed and checked; the remote still enumerates everything. The app
-re-checks names and sizes itself as a backstop, so behavior is unchanged on
-odd backends that report sizes differently. Old-style `.rNN` volumes are
-never emitted by the glob list and never queued. Multivolume first-volume
-selection (`.part1.rar`, `.7z.001`) still happens in-app. The globs match
-volumes 2..N too, because globs cannot express "zero or more padding then
-1". An archive sized exactly at a limit is kept.
+`name.7z.NNN` volumes). It has no size flags: every eligible archive is
+discovered, stored in the database and sized there. The configured
+`min_archive_size`/`max_archive_size` are applied only when the queue is
+built, so changing either limit takes effect on the next run without a new
+listing. Old-style `.rNN` volumes are never emitted by the glob list and
+never queued. Multivolume first-volume selection (`.part1.rar`, `.7z.001`)
+still happens in-app. The globs match volumes 2..N too, because globs
+cannot express "zero or more padding then 1". An archive sized exactly at
+a limit is kept.
 
 `<TMPDIR>` is the configured `tmp_dir` (default `.Rclone-Extractor-tmp`):
 a relative path is resolved under `<ROOT>`, while `remote:path/to/dir` or
@@ -690,8 +689,8 @@ per run and per
 archive type. It is kept in memory only, and the next run starts from
 scratch.
 
-An archive is **skipped** (`status='skipped'`, never extracted) when ANY of
-these holds:
+An archive is **auto-skipped** (`status='auto_skipped'`, never extracted) when
+ANY of these holds:
 
 | Skip reason | Rule |
 |---|---|
@@ -714,7 +713,8 @@ never re-queued on later runs; they are listed on the Errors page's
 **Password-protected** section, where they can be downloaded, moved into the
 category, or restored to the queue. Archives previously skipped as a
 torrent or website dump that reappear in a later listing are auto-skipped by
-default (see `auto_skip_known`).
+default; with `auto_skip_known` off they are queued again when the listing is
+generated or regenerated.
 
 Error rows store the underlying diagnostics. Failures caused by the **rclone
 binary** write its raw output to the per-archive log; failures caused by the
@@ -759,26 +759,31 @@ token.
 ### Queue and re-runs
 
 - `max_archive_size` / `min_archive_size` (in bytes; `0` = no limit) are
-  enforced while listing. Rclone is asked to skip out-of-range files
-  (`--min-size`/`--max-size`) and the app re-checks as a backstop. So
-  out-of-range archives are ignored entirely (never inserted into the
-  queue) and re-evaluated on every run. A limit is also enforced again when
-  a run selects queued rows, so rows queued before the limits were set are
-  skipped too. An archive sized exactly at a limit is kept.
-- `queue_max` (clamped to a positive integer) caps both how many paths are
-  accepted while listing and how many queued rows are selected for a run.
-- New paths are added as `queued`. Archives whose path lives under the app
-  directory, including every category, are ignored both while listing and
-  when the run selects queued rows, so they are never (re-)processed.
-- A path already marked `done` that appears in
-  the listing again is treated as a new upload and re-queued. The original
-  archive is moved into `complete_extraction` on processing, so a reappearing
-  path is a fresh file. A reappearing path previously classified as
-  a torrent or website dump is likewise skipped by default (see
-  `auto_skip_known`).
-- **Start** re-queues archives in the `failed` state and clears their
-  `error_kind`. Stale `extracting` rows are also recovered on boot/Start
-  (re-queued with `resume` on, marked `killed` with it off). Recovery is
+  applied only when the queue is built from the stored listing. Every
+  eligible archive is listed and stored regardless of size, so changing a
+  limit takes effect on the next run without a new listing. An archive
+  sized exactly at a limit is kept.
+- `queue_max` (clamped to a positive integer) caps how many archives are
+  selected for a run from the stored listing.
+- Each archive in a listing gets an `archive_id` of the form `xxx-0`,
+  `xxx-1`, …: `xxx` is a random three-character alphanumeric prefix unique
+  to that `scan_root`, and the suffix increments within the listing. One
+  listing is stored per scan root. Ids are preserved for paths that are
+  still present when a listing is regenerated.
+- Archives whose path lives under the app directory, including every
+  category, are ignored both while listing and when the queue is built, so
+  they are never (re-)processed.
+- The queue excludes archives already `failed`, `processing`,
+  `auto_skipped` or `partially_extracted` (and `done`, `awaiting_review` or
+  `deleted` ones). Skips made with **Skip archive** last for the current run
+  only, so manually skipped archives remain eligible next run. A reappearing
+  path previously classified as a torrent or website dump is skipped by
+  default; with `auto_skip_known` off it is queued again when the listing is
+  generated or regenerated.
+- **Start** does not re-queue `failed` archives. Use **Retry failed
+  archives** on the Errors page to re-queue them deliberately. Stale
+  `processing` rows are also recovered on boot/Start (re-queued with
+  `resume` on, marked `killed` with it off). Recovery is
   heartbeat-based: a run is only treated as crashed once its heartbeat
   (`runs.last_touch_at`, bumped while the engine lists, inspects and
   extracts/promotes/moves) is older than 10 minutes. A second instance
@@ -794,24 +799,24 @@ token.
   with `outcome = interrupted`. The panel shows a persistent "Stop requested" message while
   a soft stop is pending.
 - **Skip** controls appear in the same row, only while they apply to an
-  operation actually in flight, and are never persisted: **Skip listing**
-  (only while the listing binary is running) stops the scan early and builds
-  the queue from the archives already stored; **Skip inspection** (only
-  while an archive is being inspected) treats the inspection as passed and
-  extracts the archive. To skip one archive, use the **Skip archive** button
-  on its job card. It stops only that archive and leaves it queued. It is
-  retried on the next run, and is counted as skipped for this run's counters.
-  A skip affects only the archive/stage in flight. Never subsequent
-  archives, later runs, or the queue order. A skip asked while nothing
-  matching is in flight is refused with a toast instead of being silently
-  dropped. Skipping an archive never moves it into a category.
-- **Stored scan results can be reused.** Every completed scan replaces the
-  stored listing in the database. When `reuse_scan` is enabled and that
-  listing came from the same `scan_root`, the run skips the remote listing and
-  rebuilds the queue from it. Archives already `done`, `failed`, `skipped` or
-  `deleted` keep their status. A changed root, a missing snapshot, or a
-  disabled option falls back to a fresh scan. Failed, stopped and
-  user-skipped listings leave the last complete snapshot untouched.
+  operation actually in flight, and are never persisted: **Skip inspection**
+  (only while an archive is being inspected) treats the inspection as passed
+  and extracts the archive. To skip one archive, use the **Skip archive**
+  button on its job card. It stops only that archive and leaves it queued.
+  It is retried on the next run, and is counted as skipped for this run's
+  counters. A skip affects only the archive/stage in flight. Never
+  subsequent archives, later runs, or the queue order. A skip asked while
+  nothing matching is in flight is refused with a toast instead of being
+  silently dropped. Skipping an archive never moves it into a category.
+- **One listing per scan root.** A new root gets a fresh listing
+  automatically; an existing root reuses its stored listing. Use
+  **Regenerate listing** on the Configuration page to rescan that root —
+  the flag is consumed by the next run. Regeneration replaces the previous
+  listing only after the scan completes successfully, keeps `archive_id`
+  values for paths still present, and preserves their processing statuses.
+  Failed or stopped scans leave the stored listing untouched. Listings
+  older than `listing_retention_days` are deleted on boot and before each
+  scan; processing history is never deleted by retention.
 - All action buttons share the same feedback: a spinner and disabled state
   while the request is in flight, then a toast (via the `HX-Trigger` response
   header) reporting the outcome.
@@ -834,12 +839,12 @@ token.
 
 ### Continue previous task (resume)
 
-- On **boot** and on **Start**, archives left in `extracting` by a crash are
+- On **boot** and on **Start**, archives left in `processing` by a crash are
   handled again (when `resume` is on): they are reset to `queued`.
 - When `resume` is off, those archives are instead marked `failed` with
-  `error_kind = killed`, so they never sit in `extracting` forever. They
-  show up on the Errors page and are re-queued on the next **Start** like any
-  other failed archive.
+  `error_kind = killed`, so they never sit in `processing` forever. They
+  show up on the Errors page and are re-queued by **Retry failed archives**
+  like any other failed archive.
 - A run left unfinished (crash, hard kill, or the process receiving
   `SIGTERM`/`SIGINT` mid-run) is closed with `outcome = killed`, `interrupted = 1`,
   and a recorded cause and time. A graceful stop records
@@ -1035,8 +1040,8 @@ GET  /awaiting-review      pending review decisions (auth)
 POST /awaiting-review/:id/accept  /awaiting-review/:id/reject  (auth)
 GET  /logs/archives-fragment                    (auth, per-run archive rows for the Archives tab)
 GET  /download/run/:id/all                       (auth, run log + errors + every archive log as one .txt)
-POST /run/start  /run/stop  /run/skip  /run/queue-toggle  (auth)
-POST /config  /config/rclone-clear  /config/rclonex-clear  (auth)
+POST /run/start  /run/stop  /run/skip  /run/queue-toggle  /run/retry-failed  (auth)
+POST /config  /config/rclone-clear  /config/rclonex-clear  /config/listing-regenerate  (auth)
 POST /maintenance/queues  /maintenance/logs  /maintenance/all  /maintenance/tmp-purge  (auth)
 GET  /download/run/:id  /download/archive/:id  (auth)
 GET  /download/archive-file/:id                   (auth, streams the archive itself; Range-resumable)

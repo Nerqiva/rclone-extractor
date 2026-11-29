@@ -22,7 +22,7 @@ test("finalizeCurrentRun closes this process's run as killed", async () => {
     [77, ts, ts],
   );
   await db.store.run(
-    "INSERT OR REPLACE INTO archives(id, path, size, status, error_kind, created_at, updated_at, last_run_id) VALUES(?, 'finalize.zip', 1, 'extracting', NULL, ?, ?, ?)",
+    "INSERT OR REPLACE INTO archives(id, path, size, status, error_kind, created_at, updated_at, last_run_id) VALUES(?, 'finalize.zip', 1, 'processing', NULL, ?, ?, ?)",
     [88, ts, ts, 77],
   );
   engine.engineState.runId = 77;

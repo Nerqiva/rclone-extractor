@@ -77,6 +77,16 @@ test("both schemas carry the app dir and review columns", () => {
   }
 });
 
+test("both schemas carry the archive listing tables and their indexes", () => {
+  for (const schema of [sqlite_schema, pg_schema]) {
+    expect(schema).toContain("CREATE TABLE IF NOT EXISTS archive_listings(");
+    expect(schema).toContain("scan_root TEXT NOT NULL UNIQUE");
+    expect(schema).toContain("CREATE TABLE IF NOT EXISTS archive_listing_items(");
+    expect(schema).toContain("archive_id TEXT PRIMARY KEY");
+    expect(schema).toContain("idx_listing_items_listing");
+  }
+});
+
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "rx-db-"));
 delete process.env.DATABASE_URL;
 

@@ -58,6 +58,8 @@ test("export -> wipe -> import restores rows with the same ids", async () => {
   await db.store.run("DELETE FROM log_lines");
   await db.store.run("DELETE FROM runs");
   await db.store.run("DELETE FROM archives");
+  await db.store.run("DELETE FROM archive_listing_items");
+  await db.store.run("DELETE FROM archive_listings");
 
   const form = new FormData();
   form.append("archive", new File([JSON.stringify(backup)], "backup.json", { type: "application/json" }));

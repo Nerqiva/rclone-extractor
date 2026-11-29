@@ -43,7 +43,7 @@ let queuePasswordMove: typeof import("../src/engine").queuePasswordMove;
 let forceStopEngine: typeof import("../src/engine").forceStopEngine;
 let actions: Hono;
 
-async function insertPasswordArchive(path: string, status = "skipped"): Promise<number> {
+async function insertPasswordArchive(path: string, status = "auto_skipped"): Promise<number> {
   const created = new Date().toISOString();
   return store.insertReturningId(
     "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at) VALUES(?, ?, ?, 'password', ?, ?)",
@@ -80,7 +80,7 @@ test("renderPasswordList shows empty state and both row states", async () => {
   const { renderPasswordList } = await import("../src/passwordrows");
   expect(renderPasswordList([])).toContain("No password-protected archives");
   const html = renderPasswordList([
-    { id: 7, path: "a/b/c.7z", size: 2048, status: "skipped", updated_at: new Date().toISOString(), stage: "" },
+    { id: 7, path: "a/b/c.7z", size: 2048, status: "auto_skipped", updated_at: new Date().toISOString(), stage: "" },
     { id: 8, path: "d/e.rar", size: 4096, status: "deleted", updated_at: new Date().toISOString(), stage: "" },
   ]);
   expect(html).toContain("a/b/c.7z");
@@ -111,7 +111,7 @@ test("delete refuses when the category already contains the archive", async () =
     const res = await actions.request(`/archives/${id}/delete`, { method: "POST" });
     expect(res.headers.get("HX-Trigger")).toContain("already contains");
     const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id = ?", [id]);
-    expect(row?.status).toBe("skipped");
+    expect(row?.status).toBe("auto_skipped");
   } finally {
     const { rmSync } = await import("node:fs");
     rmSync(join(mockMarkers, "category_exists"), { force: true });
@@ -124,7 +124,7 @@ test("delete is queued while a task is running and applied on drain", async () =
   const res = await actions.request(`/archives/${id}/delete`, { method: "POST" });
   expect(res.headers.get("HX-Trigger")).toContain("Queued");
   let row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id = ?", [id]);
-  expect(row?.status).toBe("skipped");
+  expect(row?.status).toBe("auto_skipped");
   expect(engineState.deferredPasswordMoves.some((m) => m.id === id && m.direction === "delete")).toBe(true);
   await drainDeferredPasswordMoves();
   row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id = ?", [id]);
@@ -172,7 +172,7 @@ test("drain re-validates and skips a move whose row changed", async () => {
   await store.run("UPDATE archives SET error_kind=NULL WHERE id=?", [id]);
   await drainDeferredPasswordMoves();
   const row = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id = ?", [id]);
-  expect(row?.status).toBe("skipped");
+  expect(row?.status).toBe("auto_skipped");
   expect(engineState.deferredPasswordMoves.length).toBe(0);
 });
 
@@ -189,7 +189,7 @@ test("renderPasswordList marks a pending row and disables its action button", as
   const id = await insertPasswordArchive("pending/protected.7z");
   queuePasswordMove("delete", id);
   const html = renderPasswordList([
-    { id, path: "pending/protected.7z", size: 1, status: "skipped", updated_at: new Date().toISOString(), stage: "" },
+    { id, path: "pending/protected.7z", size: 1, status: "auto_skipped", updated_at: new Date().toISOString(), stage: "" },
   ]);
   expect(html).toContain("pending");
   expect(html).toContain("disabled");

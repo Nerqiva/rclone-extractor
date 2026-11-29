@@ -67,6 +67,8 @@ beforeEach(async () => {
   engine.engineState.archiveInFlight = false;
   engine.engineState.jobs = new Map();
   await db.store.run("DELETE FROM archives");
+  await db.store.run("DELETE FROM archive_listing_items");
+  await db.store.run("DELETE FROM archive_listings");
   await db.setSetting("cancel", "0");
 });
 
@@ -204,7 +206,7 @@ test("HARD STOP: posting hard stop forces an immediate stop", async () => {
 
 // ---- Retry failed archives ------------------------------------------------
 
-test("RETRY: failure cards offer a Retry button that posts /run/start", () => {
+test("RETRY: failure cards offer a Retry button that posts /run/retry-failed", () => {
   const html = errorrows.renderFailureCards([
     {
       id: 1,
@@ -215,14 +217,14 @@ test("RETRY: failure cards offer a Retry button that posts /run/start", () => {
     },
   ]);
   expect(html).toContain("Retry failed archives");
-  expect(html).toContain('hx-post="/run/start"');
+  expect(html).toContain('hx-post="/run/retry-failed"');
 });
 
 test("RETRY: clicking Retry requeues only failed rows and clears their error", async () => {
   await insertArchive("retry/failed.zip", "failed", "extract");
   await insertArchive("retry/done.zip", "done", null);
-  await insertArchive("retry/skipped.zip", "skipped", "website");
-  const res = await post("/run/start");
+  await insertArchive("retry/skipped.zip", "auto_skipped", "website");
+  const res = await post("/run/retry-failed");
   expect(toast(res)).toContain("Task started.");
   expect(startCalls).toBe(1);
   expect(await archiveState("retry/failed.zip")).toEqual({
@@ -230,7 +232,7 @@ test("RETRY: clicking Retry requeues only failed rows and clears their error", a
     error_kind: null,
   });
   expect((await archiveState("retry/done.zip")).status).toBe("done");
-  expect((await archiveState("retry/skipped.zip")).status).toBe("skipped");
+  expect((await archiveState("retry/skipped.zip")).status).toBe("auto_skipped");
 });
 
 // ---- Show Queue -----------------------------------------------------------

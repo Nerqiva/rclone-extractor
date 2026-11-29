@@ -7,6 +7,7 @@ import { APP_PASSWORD, RCLONE_CONF } from "./config";
 import { tmp_dir } from "./tmpdir";
 import { app_dir_setting_key } from "./appdir";
 import { extra_flag_fields } from "./extraflags";
+import { parseRetentionDays } from "./listing";
 
 function queueToggleButton(): string {
   const queued = [...engineState.jobs.values()].filter((j) => j.status === "queued").length;
@@ -44,19 +45,8 @@ export function controlsFragment(): string {
     <button class="btn danger solid is-loading btn-stop" disabled><span class="spinner" aria-hidden="true"></span>Stopping…</button>
   </div>`;
   }
-  const stage = engineState.stage;
   const activity = engineState.activity;
   const skips: string[] = [];
-  if (stage === "listing" && activity === "Listing archives") {
-    skips.push(
-      engineState.skipListing
-        ? `<span class="controls-note warn-line skip-note">Skipping listing…</span>`
-        : `<button class="btn small ghost" hx-post="/run/skip" hx-vals='{"target":"listing"}' hx-target="#controls" hx-swap="outerHTML" hx-sync="closest #controls:replace">Skip listing</button>${info(
-            "Stop the scan; continue with the stored queue. This run only.",
-            "Skip listing",
-          )}`,
-    );
-  }
   const inspecting = [...engineState.jobs.values()].find(
     (job) => job.status === "active" && job.phase === "Inspecting archive",
   );
@@ -121,7 +111,22 @@ function toggleRow(
   checked: boolean,
   desc: string,
 ): string {
-  return `<label class="setting setting-toggle"><input type="checkbox" name="${esc(name)}"${checked ? " checked" : ""}> <span class="setting-label">${esc(label)} <code class="setting-key">${esc(name)}</code> ${info(desc, label)}</span></label>`;
+  return `<label class="setting setting-toggle">
+    <span class="toggle-control"><input type="checkbox" name="${esc(name)}"${checked ? " checked" : ""}><span class="toggle-track" aria-hidden="true"></span></span>
+    <span class="setting-label">${esc(label)} <code class="setting-key">${esc(name)}</code> ${info(desc, label)}</span>
+  </label>`;
+}
+
+function listingActionsRow(): string {
+  return `<div class="setting setting-action">
+    <div class="setting-head">
+      <div class="setting-info">
+        <span class="setting-label">Archive listing ${info("One listing is stored per scan root. New archives are discovered only for a new root, or when you regenerate the listing here. Size limits apply when the queue is built, so they never require a new listing.", "Archive listing")}</span>
+        <span class="setting-value muted">per scan root</span>
+      </div>
+      <button type="button" class="btn small" hx-post="/config/listing-regenerate" hx-target="#config-form" hx-swap="outerHTML" data-confirm="Regenerate the archive listing for this scan root?|Regenerate"><span class="spinner" aria-hidden="true"></span>Regenerate listing</button>
+    </div>
+  </div>`;
 }
 
 function section(title: string, body: string): string {
@@ -167,6 +172,7 @@ export async function configForm(note = ""): Promise<string> {
     Number.isFinite(bufferRaw) && bufferRaw > 0 ? Math.floor(bufferRaw) : 0;
   const bufferSplit = splitSizeLimit(bufferBytes || 16777216);
   const bufferOff = bufferBytes <= 0;
+  const retentionDays = parseRetentionDays(s.listing_retention_days) ?? 7;
   const maxSizeTooHigh = maxSizeBytes > 0 && minSizeBytes > 0 && maxSizeBytes < minSizeBytes;
   // The settings form stays editable while a task is running; everything on
   // it is a database row consumed once at the next run's start (or pinned
@@ -314,12 +320,23 @@ export async function configForm(note = ""): Promise<string> {
     "Behaviour",
     toggleRow("resume", "Resume interrupted runs", s.resume === "1", "Re-queue archives that were mid-extraction when the app stopped.") +
     toggleRow("auto_skip_known", "Auto-skip known dumps", (s.auto_skip_known ?? "1") === "1", "Skip torrent/website dumps that were skipped as such before.") +
-    toggleRow("reuse_scan", "Reuse stored listing", (s.reuse_scan ?? "0") === "1", "Skip the remote listing when the scan root is unchanged. The queue is rebuilt from the stored listing and previous archive statuses."),
+    listingActionsRow() +
+    settingRow(
+      "Listing retention",
+      retentionDays === 0 ? "disabled" : `${retentionDays} days`,
+      `<label class="field"><input type="number" name="listing_retention_days" min="0" max="3650" step="1" value="${retentionDays}" aria-label="Listing retention"></label>`,
+      {
+        unset: retentionDays === 0,
+        key: "listing_retention_days",
+        desc: "Delete stored archive listings older than this many days on boot and before each scan. 0 disables cleanup. Processing history is never deleted.",
+      },
+    ),
   )}
   ${section(
     "RcloneX",
     `<div class="setting setting-toggle setting-compound">
-      <span class="setting-label"><input type="checkbox" name="rclonex_archive_password_enabled" id="rclonex-pw"${s.rclonex_archive_password_enabled === "1" ? " checked" : ""}> <label for="rclonex-pw">Archive password <code class="setting-key">rclonex_archive_password</code> ${info("Password for encrypted RAR/7Z archives. Blank keeps the stored one.", "rclonex_archive_password")}</label></span>
+      <label class="toggle-control" for="rclonex-pw"><input type="checkbox" name="rclonex_archive_password_enabled" id="rclonex-pw"${s.rclonex_archive_password_enabled === "1" ? " checked" : ""}><span class="toggle-track" aria-hidden="true"></span></label>
+      <span class="setting-label"><label for="rclonex-pw">Archive password <code class="setting-key">rclonex_archive_password</code> ${info("Password for encrypted RAR/7Z archives. Blank keeps the stored one.", "rclonex_archive_password")}</label></span>
       <span class="field-inline">
         <input class="check-input" type="password" name="rclonex_archive_password" placeholder="${s.rclonex_archive_password ? "leave blank to keep stored" : "not set"}" autocomplete="new-password" aria-label="Archive password">
         <button type="button" class="btn small" hx-post="/config/rclonex-clear" hx-target="#config-form" hx-swap="outerHTML" data-confirm="Clear stored archive password?|Clear password"><span class="spinner" aria-hidden="true"></span>Clear</button>

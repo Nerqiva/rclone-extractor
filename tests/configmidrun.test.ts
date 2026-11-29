@@ -78,6 +78,9 @@ if [ -n "$cfg" ] && [ -f "$cfg" ]; then
 fi
 if [ "$1" = "--config" ]; then shift 2; fi
 if [ "$1" = "lsf" ]; then
+  case "$*" in
+    *--recursive*) printf './seeded.zip;100000\\n' ;;
+  esac
   exit 0
 fi
 if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
@@ -121,6 +124,8 @@ beforeEach(async () => {
   resetLogs();
   process.env.RCLONE_STUB_BLOCK = "";
   await db!.store.run("DELETE FROM archives");
+  await db!.store.run("DELETE FROM archive_listing_items");
+  await db!.store.run("DELETE FROM archive_listings");
   await db!.store.run("DELETE FROM runs");
   await setSetting("scan_cache_state", "incomplete");
   await setSetting("scan_cache_key", "");
@@ -128,7 +133,7 @@ beforeEach(async () => {
   engine.engineState.running = false;
   engine.engineState.stage = "idle";
   engine.engineState.activity = "";
-  engine.engineState.skipListing = false;
+  engine.engineState.regenerateListing = false;
   engine.engineState.stopRequested = false;
   engine.engineState.forceStop = false;
   engine.engineState.total = 0;
@@ -163,6 +168,7 @@ test("rclone.conf saves mid-run sync the shared working copy but the run keeps i
   );
   resetLogs();
   process.env.RCLONE_STUB_BLOCK = "extract";
+  engine.engineState.regenerateListing = true;
   const running = engine.runEngine();
   const sawExtract = await waitFor(() => engine.engineState.activity === "Extracting");
   expect(sawExtract).toBe(true);
