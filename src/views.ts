@@ -7,7 +7,6 @@ import { APP_PASSWORD, RCLONE_CONF } from "./config";
 import { tmp_dir } from "./tmpdir";
 import { app_dir_setting_key } from "./appdir";
 import { extra_flag_fields } from "./extraflags";
-import { parseRetentionDays } from "./listing";
 
 function queueToggleButton(): string {
   const queued = [...engineState.jobs.values()].filter((j) => j.status === "queued").length;
@@ -98,18 +97,6 @@ function toggleRow(
   </label>`;
 }
 
-function listingActionsRow(): string {
-  return `<div class="setting setting-action">
-    <div class="setting-head">
-      <div class="setting-info">
-        <span class="setting-label">Archive listing ${info("One listing is stored per scan root. New archives are discovered only for a new root, or when you regenerate the listing here. Size limits apply when the queue is built, so they never require a new listing.", "Archive listing")}</span>
-        <span class="setting-value muted">per scan root</span>
-      </div>
-      <button type="button" class="btn small" hx-post="/config/listing-regenerate" hx-target="#config-form" hx-swap="outerHTML" data-confirm="Regenerate the archive listing for this scan root?|Regenerate"><span class="spinner" aria-hidden="true"></span>Regenerate listing</button>
-    </div>
-  </div>`;
-}
-
 function section(title: string, body: string): string {
   return `<section class="card config-section"><h2 class="section-title" style="margin-top:0">${esc(title)}</h2>${body}</section>`;
 }
@@ -153,7 +140,6 @@ export async function configForm(note = ""): Promise<string> {
     Number.isFinite(bufferRaw) && bufferRaw > 0 ? Math.floor(bufferRaw) : 0;
   const bufferSplit = splitSizeLimit(bufferBytes || 16777216);
   const bufferOff = bufferBytes <= 0;
-  const retentionDays = parseRetentionDays(s.listing_retention_days) ?? 7;
   const maxSizeTooHigh = maxSizeBytes > 0 && minSizeBytes > 0 && maxSizeBytes < minSizeBytes;
   // The settings form stays editable while a task is running; everything on
   // it is a database row consumed once at the next run's start (or pinned
@@ -310,19 +296,7 @@ export async function configForm(note = ""): Promise<string> {
   )}
   ${section(
     "Behaviour",
-    toggleRow("resume", "Resume interrupted runs", s.resume === "1", "Re-queue archives that were mid-extraction when the app stopped.") +
-    toggleRow("auto_skip_known", "Auto-skip known dumps", (s.auto_skip_known ?? "1") === "1", "Skip torrent/website dumps that were skipped as such before.") +
-    listingActionsRow() +
-    settingRow(
-      "Listing retention",
-      retentionDays === 0 ? "disabled" : `${retentionDays} days`,
-      `<label class="field"><input type="number" name="listing_retention_days" min="0" max="3650" step="1" value="${retentionDays}" aria-label="Listing retention"></label>`,
-      {
-        unset: retentionDays === 0,
-        key: "listing_retention_days",
-        desc: "Delete stored archive listings older than this many days on boot and before each scan. 0 disables cleanup. Processing history is never deleted.",
-      },
-    ),
+    toggleRow("reuse_archive_listing", "Archive listing", (s.reuse_archive_listing ?? "1") === "1", "On: reuse the listing stored for this scan root. Off: build a fresh listing at the next run."),
   )}
   ${section(
     "RcloneX",

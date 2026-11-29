@@ -1,9 +1,8 @@
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { APP_PASSWORD, BIND, PORT } from "./config";
-import { initDb, store, getSetting } from "./db";
+import { initDb, store } from "./db";
 import { recoverStale, finalizeCurrentRun } from "./engine";
-import { cleanupExpiredListings, parseRetentionDays } from "./listing";
 import { liveRunIds } from "./runs";
 import { checkRclone, checkRclonex, Rclone, killActiveProcs } from "./rclone";
 import { tmpRootPath } from "./tmpdir";
@@ -44,22 +43,9 @@ async function bootChecks(): Promise<void> {
     );
   }
 
-  try {
-    const days = parseRetentionDays(await getSetting("listing_retention_days", "7")) ?? 7;
-    const purged = await cleanupExpiredListings(days);
-    if (purged > 0) console.log(`boot: purged ${purged} expired archive listing(s)`);
-  } catch (e) {
-    console.warn(`boot: listing retention failed: ${String(e)}`);
-  }
-
-  const resume = (await getSetting("resume", "1")) === "1";
-  const recovered = await recoverStale(resume, undefined, undefined, true);
+  const recovered = await recoverStale(undefined, undefined, true);
   if (recovered > 0) {
-    console.log(
-      resume
-        ? `boot: recovered ${recovered} stale archive(s)`
-        : `boot: marked ${recovered} killed archive(s) as failed`,
-    );
+    console.log(`boot: recovered ${recovered} stale archive(s)`);
   }
 
   const activeRunIds = await liveRunIds();

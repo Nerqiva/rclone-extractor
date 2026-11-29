@@ -1,5 +1,5 @@
 import { archiveVolumeOf, isSafeRel } from "./archive";
-import { getSetting, store } from "./db";
+import { store } from "./db";
 
 export { setArchiveStatus } from "./db";
 
@@ -37,14 +37,6 @@ export interface ListingItem {
   path: string;
   size: number;
   status: ListingStatus;
-}
-
-/** Listing retention is a whole number of days; 0 disables cleanup. */
-export function parseRetentionDays(raw: string | undefined): number | null {
-  if (raw === undefined || raw.trim() === "") return 7;
-  const days = Number(raw);
-  if (!Number.isInteger(days) || days < 0 || days > 3650) return null;
-  return days;
 }
 
 export interface FoundArchive {
@@ -128,7 +120,6 @@ export async function replaceListing(
       { status: canonicalStatus(row.status), error_kind: row.error_kind },
     ]),
   );
-  const reinspectKnown = (await getSetting("auto_skip_known", "1")) === "0";
   const usedPrefixes = new Set(
     (await store.query<{ prefix: string }>("SELECT prefix FROM archive_listings")).map(
       (row) => row.prefix,
@@ -161,14 +152,7 @@ export async function replaceListing(
     const old = preserved.get(row.path);
     const archive_id = old?.archive_id ?? `${prefix}-${nextIndex++}`;
     const known = archiveByPath.get(row.path);
-    let status: ListingStatus = old?.status ?? known?.status ?? "queued";
-    if (
-      reinspectKnown &&
-      status === "auto_skipped" &&
-      (known?.error_kind === "torrent" || known?.error_kind === "website")
-    ) {
-      status = "queued";
-    }
+    const status: ListingStatus = old?.status ?? known?.status ?? "queued";
     items.push({ archive_id, path: row.path, size: row.size, status });
   }
 
@@ -202,25 +186,6 @@ export async function replaceListing(
     prefix,
     next_index: nextIndex,
   };
-}
-
-/** Delete only listing data; archives, runs and logs are left untouched. */
-export async function cleanupExpiredListings(retentionDays: number): Promise<number> {
-  if (!Number.isFinite(retentionDays) || retentionDays <= 0) return 0;
-  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
-  const expired = await store.query<{ id: number | string }>(
-    "SELECT id FROM archive_listings WHERE updated_at < ?",
-    [cutoff],
-  );
-  if (expired.length === 0) return 0;
-  const ids = expired.map((row) => Number(row.id));
-  await store.transaction(async (tx) => {
-    for (const id of ids) {
-      await tx.run("DELETE FROM archive_listing_items WHERE listing_id = ?", [id]);
-      await tx.run("DELETE FROM archive_listings WHERE id = ?", [id]);
-    }
-  });
-  return ids.length;
 }
 
 export async function ensureArchiveRow(path: string, size: number): Promise<number> {

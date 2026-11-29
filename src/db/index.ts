@@ -33,15 +33,13 @@ const defaults: Record<string, string> = {
   sort_by: "path",
   sort_dir: "asc",
   cancel: "0",
-  resume: "1",
+  reuse_archive_listing: "1",
   database_url: DATABASE_URL,
   rclone_conf: "",
   last_run_id: "0",
   rclonex_archive_password_enabled: "0",
   rclonex_archive_password: "",
   rclonex_archive_buffer_size: "16777216",
-  auto_skip_known: "1",
-  listing_retention_days: "7",
 };
 
 export const importable_setting_keys = new Set<string>([
@@ -378,7 +376,7 @@ async function migrateStatusNames(): Promise<void> {
     "UPDATE archives SET status='partially_extracted' WHERE status='done' AND review_state='applied' AND review_decision='accept'",
   );
   await store.run(
-    "DELETE FROM settings WHERE key IN ('reuse_scan', 'scan_cache_key', 'scan_cache_state', 'scan_listing_ready')",
+    "DELETE FROM settings WHERE key IN ('reuse_scan', 'scan_cache_key', 'scan_cache_state', 'scan_listing_ready', 'resume', 'auto_skip_known', 'listing_retention_days')",
   );
 }
 

@@ -22,7 +22,7 @@ import { parseTmpDir, tmpRootPath, tmp_dir } from "../tmpdir";
 import { loadTmpDirSettings } from "../tmpsweep";
 import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "../appdir";
 import { requestReviewDecision } from "../db";
-import { parseRetentionDays, setArchiveStatus } from "../listing";
+import { setArchiveStatus } from "../listing";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { controlsFragment, configForm, queueSkipButton } from "../views";
 import { progressPanel } from "./dashboard";
@@ -171,7 +171,6 @@ const setting_keys = [
   "retry_cooldown_seconds",
   "inspection_delay_minutes",
   "max_archive_size",
-  "listing_retention_days",
   "sort_by",
   "sort_dir",
   app_dir_setting_key,
@@ -435,7 +434,6 @@ actions.post("/config", async (c) => {
     if (key === "tmp_dir") continue;
     if (key === app_dir_setting_key) continue;
     if (key === "max_archive_size") continue;
-    if (key === "listing_retention_days") continue; // stored normalized below
     if (key === "concurrency") continue; // stored normalized below
     if (key === "retry_cooldown_seconds") continue; // stored normalized below
     const value = form.get(key);
@@ -458,35 +456,6 @@ actions.post("/config", async (c) => {
   if (inspectionDelayStored !== undefined) {
     await setSetting("inspection_delay_minutes", inspectionDelayStored);
   }
-  const retentionRaw =
-    form.get("listing_retention_days") === null
-      ? undefined
-      : String(form.get("listing_retention_days") ?? "").trim();
-  let retentionStored: string | undefined;
-  if (retentionRaw !== undefined) {
-    if (retentionRaw === "") {
-      retentionStored = "7";
-    } else {
-      const days = parseRetentionDays(retentionRaw);
-      if (days === null) {
-        return c.html(
-          await configForm(
-            `<p class="note err">listing_retention_days must be a whole number of days between 0 and 3650 (0 disables cleanup).</p>`,
-          ),
-          200,
-          toastTriggerHeaders("listing_retention_days is invalid", "err"),
-        );
-      }
-      retentionStored = String(days);
-    }
-  }
-  if (retentionStored !== undefined) {
-    await setSetting("listing_retention_days", retentionStored);
-  }
-  await setSetting(
-    "auto_skip_known",
-    form.get("auto_skip_known") !== null ? "1" : "0",
-  );
   await setSetting(
     "rclonex_archive_password_enabled",
     form.get("rclonex_archive_password_enabled") !== null ? "1" : "0",
@@ -509,7 +478,10 @@ actions.post("/config", async (c) => {
       console.warn("rclone conf sync failed:", String(e));
     }
   }
-  await setSetting("resume", form.get("resume") !== null ? "1" : "0");
+  await setSetting(
+    "reuse_archive_listing",
+    form.get("reuse_archive_listing") !== null ? "1" : "0",
+  );
   const confNotice = pendingRcloneConfNotice();
   const savedNote = engineState.running
     ? "Saved. Changes apply from the next run (a run in progress is not affected)."
@@ -528,17 +500,6 @@ actions.post("/config", async (c) => {
     await configForm(`${warningNote}<p class="note" id="config-saved-note" tabindex="-1">${esc(savedNote)}</p>`),
     200,
     toastTriggerHeaders(engineState.running ? "Settings saved. Changes apply from the next run." : "Settings saved."),
-  );
-});
-
-// Explicit listing refresh: the flag is consumed by the next run, which
-// rescans the root and replaces the stored listing only on success.
-actions.post("/config/listing-regenerate", async (c) => {
-  engineState.regenerateListing = true;
-  return c.html(
-    await configForm(`<p class="note" id="config-saved-note" tabindex="-1">The archive listing will be rebuilt at the next run. Existing processing statuses are kept for archives still present.</p>`),
-    200,
-    toastTriggerHeaders("Listing will be rebuilt at the next run."),
   );
 });
 

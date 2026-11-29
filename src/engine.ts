@@ -36,11 +36,9 @@ import {
 } from "./appdir";
 import { validateStoredExtraFlags } from "./extraflags";
 import {
-  cleanupExpiredListings,
   excludedStatuses,
   getListing,
   listingItems,
-  parseRetentionDays,
   queueArchives,
   replaceListing,
   setArchiveStatus,
@@ -146,8 +144,6 @@ export const engineState = {
   // the run is active (the stored setting may change mid-run and applies
   // only from the next run).
   currentScanRoot: "",
-  // In-memory flag consumed by the next run to rescan this root.
-  regenerateListing: false,
   // True while an archive is being processed (set where last_archive is
   // persisted, cleared in the per-archive finally). Lets skip requests tell
   // "between archives" apart from "an archive is in flight".
@@ -813,10 +809,8 @@ async function settleCategoryMovedArchives(ids: number[]): Promise<number> {
 let recheckPending = false;
 
 /**
- * Close runs left unfinished by a previous process and settle archives left
- * mid-extraction. With `recoverArchives` (resume on) they go back to the
- * queue; otherwise they are marked failed/killed so they never sit in
- * 'processing' forever.
+ * Close runs left unfinished by a previous process and re-queue archives left
+ * mid-extraction so they never sit in 'processing' forever.
  *
  * A killed run is one the host stopped: a run row with no finish time left
  * behind by a process that did not finalize (crash, SIGKILL, OOM, or a
@@ -824,7 +818,6 @@ let recheckPending = false;
  * Progress and Logs pages can show why it was killed.
  */
 export async function recoverStale(
-  recoverArchives = true,
   reason = "previous process exited mid-run (crash or kill)",
   excludeRunId = -1,
   settleCategory = false,
@@ -859,31 +852,19 @@ export async function recoverStale(
   const n = owned.length;
   if (owned.length > 0) {
     const ownedIds = owned.map((a) => Number(a.id));
-    if (recoverArchives) {
-      if (settleCategory) {
-        const settled = await settleCategoryMovedArchives(ownedIds);
-        if (settled > 0) {
-          console.log(`recoverStale: finalized ${settled} archive(s) already in a category as done`);
-        }
-      }
-      for (const id of ownedIds) await setArchiveStatus(id, "queued", null, ["done"]);
-    } else {
-      // No binary output exists for these; store a webapp diagnostic per
-      // archive so the error row's Copy/Download is not an empty 404.
-      for (const id of ownedIds) await setArchiveStatus(id, "failed", "killed", ["done"]);
-      for (const a of owned) {
-        await insertLogLines(
-          { scope: "archive", refId: Number(a.id), kind: "extract" },
-          ["killed: app stopped before extraction finished"],
-        ).catch(() => {});
+    if (settleCategory) {
+      const settled = await settleCategoryMovedArchives(ownedIds);
+      if (settled > 0) {
+        console.log(`recoverStale: finalized ${settled} archive(s) already in a category as done`);
       }
     }
+    for (const id of ownedIds) await setArchiveStatus(id, "queued", null, ["done"]);
   }
   if (freshPeer && !recheckPending) {
     recheckPending = true;
     const t = setTimeout(() => {
       recheckPending = false;
-      void recoverStale(recoverArchives, reason, excludeRunId, settleCategory).catch(() => {});
+      void recoverStale(reason, excludeRunId, settleCategory).catch(() => {});
     }, stale_ms);
     t.unref?.();
   }
@@ -917,8 +898,7 @@ export async function finalizeCurrentRun(reason: string): Promise<number> {
     "UPDATE runs SET last_touch_at=? WHERE id=? AND finished_at IS NULL",
     [new Date(0).toISOString(), engineState.runId],
   );
-  const resume = (await getSetting("resume", "1")) === "1";
-  return recoverStale(resume, reason, -1, true);
+  return recoverStale(reason, -1, true);
 }
 
 export async function runEngine(): Promise<void> {
@@ -961,8 +941,6 @@ async function runEngineBody(): Promise<void> {
   // to this snapshot; a config edit during the run applies from the next run.
   const cfg = await allSettings();
   const scanRoot = cfg["scan_root"] ?? "";
-  const regenerateListing = engineState.regenerateListing;
-  engineState.regenerateListing = false;
   engineState.currentScanRoot = scanRoot;
   const appRaw = cfg[app_dir_setting_key] ?? "";
   const appSpec = parseAppDir(appRaw);
@@ -1113,14 +1091,9 @@ async function runEngineBody(): Promise<void> {
     // above must not leave later starts blocked. The finally clears it.
     engineState.starting = false;
     engineState.running = true;
-    const resumeEnabled = (cfg["resume"] ?? "1") === "1";
-    const recovered = await recoverStale(resumeEnabled, undefined, runRowId, true);
+    const recovered = await recoverStale(undefined, runRowId, true);
     if (recovered > 0) {
-      console.log(
-        resumeEnabled
-          ? `resumed ${recovered} stale archive(s)`
-          : `marked ${recovered} killed archive(s) as failed`,
-      );
+      console.log(`resumed ${recovered} stale archive(s)`);
     }
     await resetReviewApplying();
     await applyPendingReviewDecisions();
@@ -1236,16 +1209,9 @@ async function runEngineBody(): Promise<void> {
       );
     }
     const appRel = appDirRel(appSpec, scanRoot);
-    const retentionDays = parseRetentionDays(cfg["listing_retention_days"]) ?? 7;
-    const expiredListings = await cleanupExpiredListings(retentionDays);
-    if (expiredListings > 0) {
-      logger.info(`purged ${expiredListings} expired archive listing(s)`);
-    }
-    let listing = await getListing(scanRoot);
-    if (regenerateListing) {
-      listing = null;
-      logger.info("regenerating the archive listing");
-    }
+    const reuseListing = (cfg["reuse_archive_listing"] ?? "1") === "1";
+    let listing = reuseListing ? await getListing(scanRoot) : null;
+    if (!reuseListing) logger.info("building a fresh archive listing");
     const scanRows: FoundArchive[] = [];
     let skippedUnsafe = 0;
     let listed: Awaited<ReturnType<Rclone["list"]>> | null = null;

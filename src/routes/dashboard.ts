@@ -341,7 +341,7 @@ export async function progressPanel(): Promise<string> {
     s.outcome === "interrupted"
       ? `<p class="warn-line">Interrupted${code}. ${esc(reason || "stopped by user")}${timeSuffix}.</p>`
       : s.outcome === "killed"
-        ? `<p class="warn-line">Killed${code}. ${esc(reason || "previous process exited mid-run")}${timeSuffix}. In-progress archives resume on the next start when resume is enabled.</p>`
+        ? `<p class="warn-line">Killed${code}. ${esc(reason || "previous process exited mid-run")}${timeSuffix}. In-progress archives are re-queued at the next start.</p>`
         : s.outcome === "error"
           ? `<p class="warn-line">Error. ${esc(s.errorKind || "engine_error")}${reason ? `: ${esc(reason)}` : ""}${timeSuffix}. See the Errors page for details.</p>`
           : "";

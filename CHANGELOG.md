@@ -28,8 +28,17 @@ to `main`.
 - **Every archive is extracted before it is classified.** Inspection now uses
   only `rclone lsf` of the temporary extracted tree. The post-extraction file
   count feeds the existing 95% awaiting-review rule.
+- **Archive listing is one toggle.** Configuration → Behaviour now offers a
+  single **Archive listing** setting (`reuse_archive_listing`, default on).
+  On reuses the listing stored for the scan root; off builds a fresh remote
+  listing at the next run. **Regenerate listing** and listing retention are
+  gone; stored listings no longer expire.
 
 ### Removed
+- **`resume` and `auto_skip_known` settings and the `/config/listing-regenerate`
+  route.** Interrupted archives are always re-queued. Known torrent and
+  website dumps are always kept auto-skipped because they are moved into a
+  category and excluded from later scans.
 - **Pre-extraction `rclone archive list` inspection**, the same-family
   directory grouping rule, the **Skip inspection** control and the
   `archive_list_extra_flags` setting. The `unreadable` skip reason no longer
