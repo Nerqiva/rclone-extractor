@@ -68,8 +68,19 @@ to `main`.
   unchanged, the run skips the remote listing and rebuilds the queue from the
   stored list and previous archive statuses. Changed roots, missing snapshots
   and disabled reuse fall back to a fresh scan.
+- **RcloneX extraction result lines are consumed.** The app reads
+  `Extracted N files`, `Would extract N files` and `Extraction stopped after N
+  files`. A successful run records `extracted N files: <rel>` in the run log,
+  and a failed extraction adds `[stopped after N files]` to its diagnostic. The
+  raw output stays in the per-archive log, and binaries that do not print the
+  lines still succeed. `tests/rclonex-result.test.ts` covers both cases.
 
 ### Changed
+- **RcloneX documentation matches upstream.** The archive buffer help now
+  explains ranged reads, the cost of `0`, and the 7-Zip 26.06 dictionary
+  guidance of 64 MiB, 128 MiB and 512 MiB. The fork section explains what
+  `rclonex version` and `rclonex version --check` print and notes that the
+  container installer already pulls the newest prerelease.
 - **Trash location is `trash_dir` and accepts remote paths.** The setting,
   per-run database column, error code and internal identifiers were renamed
   from `trash_subdir` to `trash_dir`; existing settings and run rows migrate

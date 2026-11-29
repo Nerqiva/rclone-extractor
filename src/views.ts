@@ -341,7 +341,7 @@ export async function configForm(note = ""): Promise<string> {
       {
         unset: bufferOff,
         key: "rclonex_archive_buffer_size",
-        desc: "Ranged read cache for remote archives. Smaller values cut memory for TAR and uncompressed containers. Native 7z and RAR memory comes from the archive dictionary; 0 keeps rclonex's own default.",
+        desc: "Ranged read cache for remote archives, in bytes. Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. 0 fetches only the requested span and retains nothing between reads, which can slow ZIP. Native 7z and RAR memory comes from the archive dictionary, not this flag. Budget the dictionary size plus 35 to 45 MiB. The 7-Zip 26.06 engine works with a 64 MiB dictionary on memory-limited systems, 128 MiB for a balance, and 512 MiB only when about 550 MiB of decompression RAM is available.",
       },
     ),
   )}

@@ -376,7 +376,7 @@ a later poll does not bring the button back.
 | `auto_skip_known` | Keep reappearing archives classified as a torrent or website dump skipped automatically (default on; they are never re-queued/re-inspected). Uncheck to re-inspect such reappearing archives on later runs. |
 | `reuse_scan` | Skip the remote listing and rebuild the queue from the stored listing (default off). Only applies when the scan root matches the one captured by the last completed scan. Changing the root, or having no stored listing, forces a fresh scan. |
 | `rclonex_archive_password_enabled` + `rclonex_archive_password` | Password for encrypted RAR/7Z archives (multivolume sets included), off by default. It is exported as `RCLONE_ARCHIVE_PASSWORD` to rclonex during extraction, never passed in argv or written to the command log. The password is stored encrypted at rest; leaving the field blank on save keeps the stored value, and the **Clear** button removes it (disables the flag). |
-| `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. Native 7z and RAR memory comes from the archive dictionary. `0` keeps rclonex's own default. The Configuration page asks for MB/GB. |
+| `rclonex_archive_buffer_size` | RcloneX flag `--archive-window-size` (ranged read cache for remote source archives, in bytes). Smaller values cut peak memory for TAR, store ZIP, ISO, CAB, CPIO and AR. `0` fetches only the requested span and retains nothing between reads, which can slow ZIP. Native 7z and RAR memory comes from the archive dictionary, not this flag. Budget the dictionary size plus 35 to 45 MiB. The 7-Zip 26.06 engine works with a 64 MiB dictionary on memory-limited systems, 128 MiB for a balance, and 512 MiB only when about 550 MiB of decompression RAM is available. The Configuration page asks for MB/GB. |
 | `sort_by` / `sort_dir` | Process order: `path` or `size`, `asc` or `desc`. Sorting covers the whole scan before `queue_max` selects the run, so a size sort can pick archives listed late. |
 | `trash_dir` | Where the processed archive is moved (default `.Trash`). A relative path resolves inside `scan_root`; a remote path such as `remote:Trash` or an absolute path is used as-is, and the archive's path is appended to it. |
 | `tmp_dir` | Where rclone extracts archives temporarily (default `.Rclone-Extractor-tmp`). A relative path resolves inside `scan_root`; use `remote:path/to/dir` or `/abs/local/path` to extract elsewhere. Extraction output that may be resumed lives under `<tmp_dir>/resume/<queue-id>/<stem>`. |
@@ -629,18 +629,22 @@ TAR; there is no toggle.
 - **Flags**: the archive password (encrypted at rest, blank field on save
   keeps the stored value, **Clear** removes it; exported as
   `RCLONE_ARCHIVE_PASSWORD`, never in argv) and `--archive-window-size`
-  (ranged read cache in bytes; `0` keeps rclonex's own default) are exposed as
-  Configuration checkboxes, all **off by default**. Use
+  (ranged read cache in bytes; `0` fetches only the requested span) are exposed
+  as Configuration checkboxes, all **off by default**. Use
   `rclonex_extract_extra_flags` for other `--archive-*`
   flags; they reach rclonex only and never the rclone binary, where they would
   make every command fail.
+- **Version and updates**: `rclonex version` prints `rclonex <version>`.
+  `rclonex version --check` reports the newest GitHub prerelease. The
+  container installer already pulls that prerelease, so the check is only
+  needed for a manual install.
 - **Docker**: at every container start the entrypoint refreshes **rclone** and
   **rclonex** into `/app/data/bin` and only when a newer release exists.
   rclone is checksum-verified against the signed `SHA256SUMS` on
   downloads.rclone.org. rclonex is refreshed with its own install script,
   which verifies the release's `checksums.txt` and installs `libc7zip.so`,
   `7z.so` and `Codecs` beside the binary, where archive extraction needs them.
-  RcloneX uses the newest pre-release. Restarts are cheap. If the download or
+  Restarts are cheap. If the download or
   verification fails (e.g. no network at boot), the previous copy is kept and
   the app starts either way; the image also bakes in build-time copies at
   `/usr/local/bin` as an offline floor. `RCLONE_BIN` / `RCLONEX_BIN` set by
