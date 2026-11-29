@@ -609,6 +609,8 @@ TAR; there is no toggle.
   trash before finalizing an interrupted archive. The stem used for temp
   extraction names strips the multivolume marker.
 - **RAR5** is supported as part of the RAR format. No separate toggle.
+- **Unsupported formats**. Spanned or multi-disk ZIPs and multi-part TAR
+  archives fail with an explicit error in rclonex.
 - **Inspection happens after extraction** for RcloneX-handled archives
   (RAR/RAR5, 7Z, ISO9660): the archive is extracted into a temporary tree
   and **then** the extracted contents are listed. This avoids a slow
@@ -648,8 +650,9 @@ TAR; there is no toggle.
   verification fails (e.g. no network at boot), the previous copy is kept and
   the app starts either way; the image also bakes in build-time copies at
   `/usr/local/bin` as an offline floor. `RCLONE_BIN` / `RCLONEX_BIN` set by
-  the operator always win. The config page shows an rclonex version row when
-  the feature is enabled.
+  the operator always win. For manual installs that keep the 7-Zip library in
+  another directory, set `RCLONE_7ZIP_LIB` to its path. The config page shows
+  an rclonex version row when the feature is enabled.
 
 ### Content filters
 

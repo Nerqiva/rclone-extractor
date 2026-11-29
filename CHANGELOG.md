@@ -81,6 +81,10 @@ to `main`.
   guidance of 64 MiB, 128 MiB and 512 MiB. The fork section explains what
   `rclonex version` and `rclonex version --check` print and notes that the
   container installer already pulls the newest prerelease.
+- **RcloneX docs follow its rewritten README.** The fork section names the
+  unsupported spanned ZIP and multi-part TAR formats, and the
+  `RCLONE_7ZIP_LIB` path for manual installs that keep the 7-Zip library
+  elsewhere.
 - **Trash location is `trash_dir` and accepts remote paths.** The setting,
   per-run database column, error code and internal identifiers were renamed
   from `trash_subdir` to `trash_dir`; existing settings and run rows migrate
