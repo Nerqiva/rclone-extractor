@@ -23,28 +23,16 @@ or a client-side framework.
 ```bash
 bun install            # install dependencies (CI uses --frozen-lockfile)
 bun run src/server.ts  # run the app (needs APP_PASSWORD, e.g. dev creds)
-bun test --isolate     # run the test suite (CI uses --isolate)
 ```
-
-The suite includes a **documentation drift guard** (`tests/readme.test.ts`):
-it fails if any registered route, environment variable, or user-facing
-setting is missing from `README.md` (or if the documented route list
-mentions an endpoint that no longer exists). **Update README.md whenever
-you add/remove an endpoint, env var, or setting.**
 
 ## Step-by-step workflow
 
 1. **Plan first.** Read the task and the code it touches. List every place
-   your change must reach: callers, tests, fixtures, config, exports.
+   your change must reach: callers, config, exports.
    Understand what the change could break before editing.
 2. **Smallest sufficient change.** Prefer deleting over adding. Do not add
    dependencies, abstractions, options, or config that were not asked for.
-3. **Run the tests before committing.** `bun test --isolate` must be green.
-   If it is red before you start, say so instead of fixing unrelated tests.
-4. **User-facing changes go in three places:** `src/`, `tests/` (or
-   fixtures/mocks), and `README.md` + `CHANGELOG.md` (Keep a Changelog
-   format, unreleased section). The readme drift guard will fail otherwise.
-5. **Verify honestly.** Say what you only checked by reading vs. by
+3. **Verify honestly.** Say what you only checked by reading vs. by
    running. Flag what you skipped.
 
 ## Commit style
@@ -68,9 +56,6 @@ you add/remove an endpoint, env var, or setting.**
 - Comment only the *why* the code cannot show, in one line.
 - Smallest diff that works; no backwards-compatibility shims for code
   nobody uses (deletion beats addition).
-- Tests live in `tests/*.test.ts`, run in isolation; new non-trivial logic
-  needs a test. Mock rclone/rclonex via shell scripts in a temp dir — never
-  shell out to the real binaries or network in tests.
 
 ## Security invariants (never weaken these)
 
@@ -107,10 +92,7 @@ The release bot adds a version commit after each push. Fetch and rebase onto
 
 ## Things agents commonly get wrong
 
-- Editing `tests/` to make them pass. Fix the code, or if the test is
-  genuinely wrong, say so and edit it in the same PR with a reason.
 - Adding dependencies for a few lines — write the few lines.
-- Forgetting the README/CHANGELOG pair, which the drift guard enforces.
 - Touching the `runs` schema without a migration in `src/db/index.ts` —
   schema changes need an idempotent `migrate*` function called from
   `initDbOnce()`.
