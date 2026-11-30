@@ -156,6 +156,26 @@ test("the awaiting-review page shows three sections in order with run selection"
   expect(body).not.toContain("incoming/old.zip");
 });
 
+test("every review card has a log view toggle and a hidden log container", async () => {
+  await seedRun(12);
+  const awaitingId = await seedArchive("incoming/awaiting-log.zip", 12, {
+    reviewState: "awaiting_review",
+  });
+  const historyId = await seedArchive("incoming/history-log.zip", 12, {
+    status: "done",
+    reviewState: "applied",
+    decision: "accept",
+  });
+
+  const body = await (await app.request("/awaiting-review?run=12")).text();
+  for (const id of [awaitingId, historyId]) {
+    expect(body).toContain(`data-log-toggle="${id}"`);
+    expect(body).toContain(`aria-controls="rv-log-${id}"`);
+    expect(body).toContain(`class="pw-log log-viewer" id="rv-log-${id}" hidden`);
+  }
+  expect(body.match(/data-log-toggle="/g)).toHaveLength(2);
+});
+
 test("the run selector defaults to the newest run when no run is given", async () => {
   await seedRun(20);
   await seedRun(21);

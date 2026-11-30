@@ -6,7 +6,7 @@ import {
   type review_row,
 } from "../db";
 import { layout, esc, fmtDisplayTime, info, asset, app_version } from "../ui";
-import { emptyState, pill } from "../cardui";
+import { emptyState, logToggleButton, pill } from "../cardui";
 import { BOOT_AT } from "../config";
 import { formatDuration } from "../format";
 import { baseNameOf } from "../domain";
@@ -330,6 +330,7 @@ function reviewCard(row: review_row, awaiting: boolean): string {
         <button class="btn small danger" hx-post="/awaiting-review/${id}/reject" hx-target="#review-sections" hx-swap="outerHTML" data-confirm="Reject this archive?|Reject" aria-label="Reject ${esc(name)}">Reject</button>
       </div>`
     : "";
+  const logToggle = logToggleButton(String(row.id), `rv-log-${id}`, true, name);
   return `<div class="card review-card">
     <div class="error-card-head">
       <span class="error-name" title="${esc(row.path)}">${esc(name)}</span>
@@ -339,6 +340,10 @@ function reviewCard(row: review_row, awaiting: boolean): string {
     <div class="error-path muted">${esc(row.path)}</div>
     <p class="muted">${esc(counts)}</p>
     ${decisions}
+    <div class="error-card-foot">
+      <span class="error-actions">${logToggle}</span>
+    </div>
+    <div class="pw-log log-viewer" id="rv-log-${id}" hidden></div>
   </div>`;
 }
 
