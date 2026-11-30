@@ -663,7 +663,7 @@ function inspectionDelayMs(raw: string | undefined): number {
     (parseInspectionDelayMinutes(raw) ?? inspection_delay_default) * 60_000);
 }
 
-function clampConcurrency(raw: string | undefined): number {
+export function clampConcurrency(raw: string | undefined): number {
   return parseConcurrency(raw ?? "1") ?? 1;
 }
 

@@ -11,6 +11,7 @@ import {
   queuePasswordMove,
   parseConcurrency,
   max_concurrency,
+  clampConcurrency,
   parseCooldownSeconds,
   parseInspectionDelayMinutes,
   applyPendingReviewDecisions,
@@ -449,6 +450,10 @@ actions.post("/config", async (c) => {
   }
   if (concurrencyStored !== undefined) {
     await setSetting("concurrency", concurrencyStored);
+    // Apply the new concurrency immediately if a run is in progress
+    if (engineState.running) {
+      engineState.concurrency = clampConcurrency(concurrencyStored);
+    }
   }
   if (cooldownStored !== undefined) {
     await setSetting("retry_cooldown_seconds", cooldownStored);
@@ -484,7 +489,7 @@ actions.post("/config", async (c) => {
   );
   const confNotice = pendingRcloneConfNotice();
   const savedNote = engineState.running
-    ? "Saved. Changes apply from the next run (a run in progress is not affected)."
+    ? "Saved. Changes apply from the current run."
     : "Saved.";
   const warningNote = flagWarnings.length
     ? `<p class="note warn-line">${esc(flagWarnings.join(" "))}</p>`

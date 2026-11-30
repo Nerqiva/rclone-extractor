@@ -205,7 +205,7 @@ export async function configForm(note = ""): Promise<string> {
       `<label class="field"><input type="number" name="concurrency" min="1" max="${max_concurrency}" step="1" value="${esc(s.concurrency ?? "1")}" aria-label="Concurrency"></label>`,
       {
         key: "concurrency",
-        desc: `Archives processed at the same time (1 to ${max_concurrency}). The scan and queue stay serial. Applies from the next run.`,
+        desc: `Archives processed at the same time (1 to ${max_concurrency}). The scan and queue stay serial. Applies from the current run.`,
       },
     ) +
     settingRow(

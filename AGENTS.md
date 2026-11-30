@@ -8,15 +8,16 @@ with a direct instruction from the maintainer, the instruction wins.
 
 `rclone-extractor` is a small self-hosted web app that scans an
 [rclone](https://rclone.org) remote for archives, extracts them **in
-place**, promotes the results up a directory, and moves the archive to a
-trash folder. It ships with a live progress page, a configuration page,
-and log/error views. See `README.md` for users and `CHANGELOG.md` for the
-history of every change.
+place**, promotes the results up a directory, and sorts the archive into a
+category under a configured app directory. It ships with a live progress
+page, a configuration page, and log/error views. See `README.md` for users
+and `CHANGELOG.md` for the history of every change.
 
 Stack: **Bun** (runtime + `bun:sqlite`), **Hono**, server-rendered HTML
-with **htmx** (vendored at `public/htmx.min.js`). No bundler, no client
-framework, no ORM. TypeScript is run directly — do not add a build step
-or a client-side framework.
+with **htmx** (vendored at `public/htmx.min.js`) and **morphdom** (vendored
+at `public/morphdom-umd.min.js`). No bundler, no client framework, no ORM.
+TypeScript is run directly — do not add a build step or a client-side
+framework.
 
 ## Commands
 
@@ -73,7 +74,7 @@ bun run src/server.ts  # run the app (needs APP_PASSWORD, e.g. dev creds)
   `appendRawLines` as neutral one-liners; user-facing toasts carry `HX-Trigger`.
 - Skip state is **never persisted** — skips are per-run, in-memory only.
 - The archive file is never deleted outright by the app: "Delete" means
-  *move to the trash subdir*. Moves overwrite an existing destination file
+  *move to its category*. Moves overwrite an existing destination file
   (the `--immutable` no-overwrite guard was removed deliberately).
 
 ## Release flow (what happens on push to `main`)
