@@ -105,6 +105,7 @@ afterEach(async () => {
   await store.run("DELETE FROM archive_listing_items");
   await store.run("DELETE FROM archive_listings");
   await store.run("DELETE FROM runs");
+  await (await import("../src/db")).setSetting("scan_root", join(dataDir, "scan"));
 });
 
 const post = async (path: string, token: string | null = csrf): Promise<Response> =>
@@ -154,6 +155,37 @@ test("the awaiting-review page shows three sections in order with run selection"
   expect(body).toContain("incoming/decided.zip");
   expect(body).toContain(">accepted<");
   expect(body).not.toContain("incoming/old.zip");
+});
+
+test("starting with an unknown remote is refused without creating a run", async () => {
+  await (await import("../src/db")).setSetting("scan_root", "missing:/incoming");
+  const before = await store.get1<{ count: number }>("SELECT COUNT(*) AS count FROM runs");
+  const res = await post("/run/start");
+  expect(res.status).toBe(200);
+  expect(res.headers.get("HX-Trigger")).toContain("not in rclone.conf");
+  const after = await store.get1<{ count: number }>("SELECT COUNT(*) AS count FROM runs");
+  expect(after?.count).toBe(before?.count);
+  expect(engineState.running).toBe(false);
+  expect(engineState.starting).toBe(false);
+});
+
+test("saving an unknown remote path is rejected without changing settings", async () => {
+  const db = await import("../src/db");
+  const originalRoot = join(dataDir, "scan");
+  await db.setSetting("scan_root", originalRoot);
+  await db.setSetting("rclone_extractor_app_dir", join(dataDir, "scan", "app"));
+  const form = new FormData();
+  form.set("scan_root", "missing:/incoming");
+  form.set("rclone_extractor_app_dir", join(dataDir, "scan", "app"));
+  form.set("tmp_dir", ".Rclone-Extractor-tmp");
+  const res = await app.request("/config", {
+    method: "POST",
+    headers: { Cookie: cookie, "X-CSRF-Token": csrf },
+    body: form,
+  });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("HX-Trigger")).toContain("not in rclone.conf");
+  expect(await db.getSetting("scan_root")).toBe(originalRoot);
 });
 
 test("every review card has a log view toggle and a hidden log container", async () => {

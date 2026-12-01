@@ -18,6 +18,7 @@ import {
   writeRunConfSnapshot,
   deleteRunConfSnapshot,
   isSpawnFailure,
+  configuredRemoteNames,
   type ExtractStats,
   type Outcome,
   type RcloneRef,
@@ -54,6 +55,7 @@ import {
   resume_ttl_ms,
 } from "./tmpdir";
 import { loadTmpDirSettings } from "./tmpsweep";
+import { validateRunPaths } from "./pathvalidation";
 import { isArchiveDownloading } from "./downloads";
 import {
   createArchiveStats,
@@ -941,6 +943,14 @@ async function runEngineBody(): Promise<void> {
   // One settings read at run start. Everything the engine consumes is pinned
   // to this snapshot; a config edit during the run applies from the next run.
   const cfg = await allSettings();
+  const pathProblems = validateRunPaths(cfg, await configuredRemoteNames());
+  if (pathProblems.length) {
+    engineState.lastError = pathProblems.map((problem) => problem.message).join(" ");
+    engineState.stage = "idle";
+    engineState.starting = false;
+    engineState.running = false;
+    return;
+  }
   const scanRoot = cfg["scan_root"] ?? "";
   engineState.currentScanRoot = scanRoot;
   const appRaw = cfg[app_dir_setting_key] ?? "";

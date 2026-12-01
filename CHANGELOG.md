@@ -11,6 +11,12 @@ to `main`.
 
 ## [Unreleased]
 
+### Changed
+- **Run paths are checked before saving or starting.** Invalid scan roots, app
+  directories, or temporary directories now block configuration saves and run
+  starts; rejected starts do not create a run record. Remote paths must name a
+  remote in the effective rclone.conf. Local paths are checked for format only.
+
 ### Added
 - **`inspection_delay_minutes` setting** (Configuration → Extract, whole
   minutes `0`–`1440`, default `10`). If extraction is still running at that

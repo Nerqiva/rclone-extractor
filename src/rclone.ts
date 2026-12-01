@@ -452,6 +452,17 @@ async function resolveConfText(): Promise<string> {
   return "";
 }
 
+/** Remote names in the effective config, or in an explicit conf text. */
+export async function configuredRemoteNames(confText?: string): Promise<Set<string>> {
+  const text = confText ?? (await resolveConfText());
+  const names = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*\[([^\]\r\n]+)\]\s*$/.exec(line);
+    if (match) names.add(match[1].trim());
+  }
+  return names;
+}
+
 /**
  * Sync the stored rclone.conf to the shared working copy. Returns a
  * user-facing warning when the fallback path (or a total failure) is used,

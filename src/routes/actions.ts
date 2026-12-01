@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { store, setSetting, getSetting } from "../db";
+import { store, setSetting, getSetting, allSettings } from "../db";
 import {
   engineState,
   runEngine,
@@ -18,7 +18,7 @@ import {
 } from "../engine";
 import { esc, toastTriggerHeaders } from "../ui";
 import { normalizeRcloneConf } from "../rcloneconf";
-import { Rclone, pendingRcloneConfNotice, syncConfWorkingCopy } from "../rclone";
+import { Rclone, configuredRemoteNames, pendingRcloneConfNotice, syncConfWorkingCopy } from "../rclone";
 import { parseTmpDir, tmpRootPath, tmp_dir } from "../tmpdir";
 import { loadTmpDirSettings } from "../tmpsweep";
 import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "../appdir";
@@ -29,6 +29,7 @@ import { controlsFragment, configForm, queueSkipButton } from "../views";
 import { progressPanel } from "./dashboard";
 import { reviewSections } from "./pages";
 import { extra_flag_fields, validateExtraFlags } from "../extraflags";
+import { validateRunPaths } from "../pathvalidation";
 
 const max_conf_bytes = 5 * 1024 * 1024;
 
@@ -54,6 +55,12 @@ async function startRun(c: Context, retryFailed: boolean) {
   if (!engineState.running && !engineState.starting && !startClaimed) {
     startClaimed = true;
     try {
+      const [settings, remotes] = await Promise.all([allSettings(), configuredRemoteNames()]);
+      const pathProblems = validateRunPaths(settings, remotes);
+      if (pathProblems.length) {
+        const message = pathProblems.map((problem) => problem.message).join(" ");
+        return c.html(controlsFragment(), 200, toastTriggerHeaders(message, "err"));
+      }
       if (retryFailed) {
         const failed = await store.query<{ id: number | string }>(
           "SELECT id FROM archives WHERE status='failed'",
@@ -218,6 +225,14 @@ actions.post("/config", async (c) => {
       : confField === null
         ? ""
         : String(confField);
+  let candidateConf = source.trim() ? normalizeRcloneConf(source) : null;
+  if (candidateConf && !candidateConf.ok) {
+    return c.html(
+      await configForm(`<p class="note err">rclone_conf: ${esc(candidateConf.error)}</p>`),
+      200,
+      toastTriggerHeaders(`rclone_conf: ${candidateConf.error}`, "err"),
+    );
+  }
   const scanRootNew = form.get("scan_root") !== null
     ? String(form.get("scan_root"))
     : ((await getSetting("scan_root", "")) ?? "");
@@ -247,8 +262,34 @@ actions.post("/config", async (c) => {
     appDirRaw === null
       ? parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "")
       : appDirSpec;
-  let storedTmpDir: string | undefined;
   const tmpRaw = form.get("tmp_dir") === null ? undefined : String(form.get("tmp_dir") ?? "").trim();
+  const effectiveSettings = await allSettings();
+  const pathsToValidate = {
+    ...effectiveSettings,
+    scan_root: scanRootNew,
+    [app_dir_setting_key]: appDirRaw === null
+      ? effectiveSettings[app_dir_setting_key] ?? ""
+      : storedAppDir ?? "",
+    tmp_dir: tmpRaw === undefined
+      ? effectiveSettings.tmp_dir ?? tmp_dir
+      : (tmpRaw || tmp_dir),
+  };
+  const remoteText = candidateConf?.ok
+    ? candidateConf.text
+    : undefined;
+  const pathProblems = validateRunPaths(
+    pathsToValidate,
+    await configuredRemoteNames(remoteText),
+  );
+  if (pathProblems.length) {
+    const message = pathProblems.map((problem) => problem.message).join(" ");
+    return c.html(
+      await configForm(`<p class="note err">${esc(message)}</p>`),
+      200,
+      toastTriggerHeaders(message, "err"),
+    );
+  }
+  let storedTmpDir: string | undefined;
   if (tmpRaw !== undefined) {
     const spec = tmpRaw
       ? parseTmpDir(tmpRaw, scanRootNew, effectiveAppDir)
@@ -418,17 +459,7 @@ actions.post("/config", async (c) => {
       rclonexBufferSizeStored = String(bytes);
     }
   }
-  if (source.trim()) {
-    const parsed = normalizeRcloneConf(source);
-    if (!parsed.ok) {
-      return c.html(
-        await configForm(`<p class="note err">rclone_conf: ${esc(parsed.error)}</p>`),
-        200,
-        toastTriggerHeaders(`rclone_conf: ${parsed.error}`, "err"),
-      );
-    }
-    normalizedConf = parsed.base64;
-  }
+  if (candidateConf?.ok) normalizedConf = candidateConf.base64;
 
   for (const key of setting_keys) {
     if (key === "rclone_conf") continue;
