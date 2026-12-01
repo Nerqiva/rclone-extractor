@@ -53,7 +53,6 @@ import {
   tmpResumeStemDir,
   tmpTopSegment,
   isTmpDirPath,
-  resume_ttl_ms,
 } from "./tmpdir";
 import { loadTmpDirSettings } from "./tmpsweep";
 import { validateRunPaths } from "./pathvalidation";
@@ -1239,50 +1238,73 @@ async function runEngineBody(): Promise<void> {
     // Absolute when tmp_dir is a remote/local path; inside root otherwise.
     tmpRoot = tmpRootPath(scanRoot, tmpSpec);
     const tmpTop = tmpTopSegment(tmpSpec);
-    // tmpSettings is non-null here: an invalid tmp_dir already aborted above.
-    setActivity("Purging stale temp");
+    // Clear old app temp data at run start, except trees awaiting a review decision.
+    setActivity("Purging temp");
     try {
-      const res = await rc.purgeStaleTemp(tmpRoot, await liveRunIds());
+      const keepResumeIds = new Set(
+        (await store.query<{ id: number | string }>(
+          "SELECT id FROM archives WHERE review_state IN ('awaiting_review','pending','applying')",
+        )).map((row) => Number(row.id)),
+      );
+      const liveIds = await liveRunIds();
+      if (liveIds.size) {
+        const activeArchiveIds = await store.query<{ id: number | string }>(
+          `SELECT id FROM archives WHERE status='processing' AND last_run_id IN (${[...liveIds].map(() => "?").join(",")})`,
+          [...liveIds],
+        );
+        for (const row of activeArchiveIds) keepResumeIds.add(Number(row.id));
+      }
+      const currentWork = await store.get1<{ id: number }>(
+        "SELECT id FROM archives WHERE status='processing' AND last_run_id=? LIMIT 1",
+        [runRowId],
+      );
+      if (currentWork) keepResumeIds.add(Number(currentWork.id));
+      const topDirs = await rc.listTopDirs(tmpRoot);
+      const res = { purged: [] as string[], skipped: [] as string[], failed: [] as string[] };
+      for (const name of topDirs) {
+        const resumeMatch = name === "resume";
+        const runMatch = /^run_(\d+)$/.exec(name);
+        if (resumeMatch) {
+          const resumeDirs = await rc.listTopDirs(`${tmpRoot}/${name}`);
+          for (const id of resumeDirs) {
+            if (!/^\d+$/.test(id) || keepResumeIds.has(Number(id))) {
+              res.skipped.push(`${name}/${id}`);
+              continue;
+            }
+            const purged = await rc.purge(`${tmpRoot}/${name}/${id}`);
+            if (purged.code === 0) res.purged.push(`${name}/${id}`);
+            else res.failed.push(`${name}/${id}`);
+          }
+          continue;
+        }
+        if (runMatch && Number(runMatch[1]) !== runRowId) {
+          if (liveIds.has(Number(runMatch[1]))) {
+            res.skipped.push(name);
+            continue;
+          }
+          const purged = await rc.purge(`${tmpRoot}/${name}`);
+          if (purged.code === 0) res.purged.push(name);
+          else res.failed.push(name);
+          continue;
+        }
+        const purged = await rc.purge(`${tmpRoot}/${name}`);
+        if (purged.code === 0) res.purged.push(name);
+        else res.failed.push(name);
+      }
       if (res.purged.length) {
-        const verb = "purged";
         logger.info(
-          `${verb} ${res.purged.length} stale temp dir(s): ${res.purged.join(", ")}`,
+          `purged ${res.purged.length} temp item(s): ${res.purged.join(", ")}`,
         );
       }
       if (res.failed.length) {
-        logger.warn(`could not purge temp dir(s): ${res.failed.join(", ")}`);
+        logger.warn(`could not purge temp item(s): ${res.failed.join(", ")}`);
       }
       if (res.skipped.length) {
-        logger.info(`kept non-app temp entries: ${res.skipped.join(", ")}`);
+        logger.info(`kept temp item(s): ${res.skipped.join(", ")}`);
       }
+      setActivity("");
     } catch (e) {
       logger.warn(`temp sweep failed: ${e}`);
-    } finally {
-      setActivity("");
-    }
-
-    // Resume data is keyed by archive, not by run, so a later run can finish
-    // an archive that only partly extracted. Drop data for archives that are
-    // terminal or too old to be worth resuming.
-    setActivity("Purging stale resume data");
-    try {
-      const cutoff = new Date(Date.now() - resume_ttl_ms).toISOString();
-      const rows = await store.query<{ id: number | string }>(
-        "SELECT id FROM archives WHERE review_state IN ('awaiting_review','pending','applying') OR (status IN ('processing','queued','failed') AND updated_at >= ?)",
-        [cutoff],
-      );
-      const keep = new Set(rows.map((r) => Number(r.id)));
-      const res = await rc.purgeStaleResume(tmpRoot, keep);
-      if (res.purged.length) {
-        logger.info(
-          `purged ${res.purged.length} stale resume dir(s): ${res.purged.join(", ")}`,
-        );
-      }
-      if (res.failed.length) {
-        logger.warn(`could not purge resume dir(s): ${res.failed.join(", ")}`);
-      }
-    } catch (e) {
-      logger.warn(`resume sweep failed: ${e}`);
     } finally {
       setActivity("");
     }

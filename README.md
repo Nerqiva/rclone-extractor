@@ -487,11 +487,12 @@ cooldown. A re-extract reuses the stem
 temp dir instead of purging it. RcloneX extraction passes
 `--archive-skip-existing`, so files already at the destination with the same
 size are not uploaded again. The resume dir is kept through every retry and
-cooldown and removed only at a terminal outcome, or when the archive is
+cooldown in a run and removed at a terminal outcome, or when the archive is
 skipped after extraction, on an inspection verdict, or on a skip request / stop.
-A startup sweep removes resume dirs older than 24 hours or tied to archives
-that are no longer eligible for retry. It leaves archives awaiting review
-alone. A skip request or hard stop during a cooldown aborts the wait and
+At run start, old temp contents are purged except resume trees for archives
+awaiting review, with a review decision being applied, or processing on a live
+run. This means failed extraction progress is not retained between runs. A
+skip request or hard stop during a cooldown aborts the wait and
 re-queues the archive; a soft stop waits it out. Password, tiny, website/torrent
 and empty archives are never resurrected by a retry. A tree awaiting review stays
 in its resume dir until the decision is applied. The per-archive **Skip archive** button on the job card works at
@@ -514,10 +515,11 @@ a limit is kept.
 a relative path is resolved under `<ROOT>`, while `remote:path/to/dir` or
 `/abs/local/path` are used as-is. Extracted files live in
 `<TMPDIR>/resume/<archiveid>/<stem>`, so a retry reuses the same tree and two
-archives with the same filename cannot collide. The maintenance/boot sweep
-removes stale resume trees whose archive is no longer eligible for retry. It
-keeps trees whose archive is awaiting a review decision. Anything else is left alone,
-including directories owned by a live instance on shared Postgres.
+archives with the same filename cannot collide. At the start of each run, old
+temp trees are cleared except resume trees for archives awaiting a review
+decision. Trees owned by another live run are left alone when the temp root is
+shared across instances, including the archive-keyed resume tree for an archive
+that the live run is processing.
 
 Each `*_extra_flags` field is appended only to its own subcommand. Nothing
 leaks into another command, and `--config` is always ignored. All rclone output streams are stored
@@ -553,13 +555,13 @@ no error signal); everything else rclone writes is logged. Commands without
 byte progress (lsf, purge) show an indeterminate bar instead. Retry waits are announced in
 the run log with the attempt number and cooldown seconds.
 
-Directories matching the app's run layout (`run_<digits>/`, as created
-under `tmp_dir`) are purged automatically at boot, at the start of every run,
-and at the end of a run; non-empty directories are removed with `rclone
-purge`. Preserved trees under `<TMPDIR>/resume/<archiveid>/<stem>` are never
-deleted while a decision is pending. Anything else inside `tmp_dir` is never deleted. It is
-left alone and only logged. The Configuration page also has a **Clear tmp
-directory** maintenance action.
+Old contents under `tmp_dir` are purged at the start of each run, except
+resume trees under `<TMPDIR>/resume/<archiveid>/<stem>` for archives awaiting
+a review decision or currently processing on any live run. Directories owned
+by another live run are preserved when the temp root is shared across
+instances. Each completed run also purges its own `run_<runid>` directory.
+The server does not sweep temp data at startup.
+The Configuration page also has a **Clear tmp directory** maintenance action.
 
 The Configuration page's maintenance actions (each asks for confirmation;
 all are disabled while a task is running except **Clear queues**):

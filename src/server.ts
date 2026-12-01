@@ -3,12 +3,10 @@ import { serveStatic } from "hono/bun";
 import { APP_PASSWORD, BIND, PORT } from "./config";
 import { initDb, store } from "./db";
 import { recoverStale, finalizeCurrentRun } from "./engine";
-import { liveRunIds } from "./runs";
-import { checkRclone, checkRclonex, Rclone, killActiveProcs } from "./rclone";
-import { tmpRootPath } from "./tmpdir";
-import { loadTmpDirSettings } from "./tmpsweep";
+import { checkRclone, checkRclonex, killActiveProcs } from "./rclone";
 import { auth, authMiddleware, csrfMiddleware } from "./routes/auth";
 import { Logger, pruneOldLogs } from "./log";
+import { liveRunIds } from "./runs";
 import { pages } from "./routes/pages";
 import { dashboard } from "./routes/dashboard";
 import { actions } from "./routes/actions";
@@ -22,7 +20,7 @@ if (!APP_PASSWORD) {
 }
 
 /**
- * Health probes, stale-run recovery and temp sweeping are not needed to accept
+ * Health probes and stale-run recovery are not needed to accept
  * the first request. Run them after the module is evaluated so listen is not
  * blocked on rclone subprocesses or a large recovery.
  */
@@ -48,33 +46,11 @@ async function bootChecks(): Promise<void> {
     console.log(`boot: recovered ${recovered} stale archive(s)`);
   }
 
-  const activeRunIds = await liveRunIds();
   try {
-    const pruned = await pruneOldLogs({ activeRunIds: [...activeRunIds] });
+    const pruned = await pruneOldLogs({ activeRunIds: [...await liveRunIds()] });
     if (pruned > 0) console.log(`boot: pruned ${pruned} old log line(s)`);
   } catch (e) {
     console.warn(`boot: log retention failed: ${String(e)}`);
-  }
-
-  const tmpBoot = await loadTmpDirSettings();
-  if (tmpBoot.spec) {
-    try {
-      const rcBoot = await Rclone.fromSettings();
-      const res = await rcBoot.purgeStaleTemp(
-        tmpRootPath(tmpBoot.scanRoot, tmpBoot.spec),
-        activeRunIds,
-      );
-      if (res.purged.length) {
-        console.log(`boot: purged ${res.purged.length} stale temp dir(s): ${res.purged.join(", ")}`);
-      }
-      if (res.failed.length) {
-        console.warn(`boot: could not purge temp dir(s): ${res.failed.join(", ")}`);
-      }
-    } catch (e) {
-      console.warn(`boot: temp sweep failed: ${e}`);
-    }
-  } else {
-    console.warn(`boot: invalid tmp_dir setting (${tmpBoot.raw}); skipping temp sweep`);
   }
 }
 

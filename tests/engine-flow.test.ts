@@ -1,5 +1,5 @@
 import { test, expect, beforeAll, beforeEach } from "bun:test";
-import { mkdtempSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,6 +31,15 @@ beforeAll(async () => {
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "purge" ]; then rm -rf "$2"; exit 0; fi
+if [ "$1" = "lsf" ]; then
+  case "$*" in
+    *--dirs-only*)
+      path="$2"
+      [ -d "$path" ] && find "$path" -mindepth 1 -maxdepth 1 -type d -printf '%f\\n'
+      exit 0 ;;
+  esac
+fi
 if [ "$1" = "lsl" ]; then
   case "$*" in
     *retry-me.zip*)
@@ -313,6 +322,34 @@ test("run dir is purged and rmdir is never used after processing", async () => {
     ),
   ).toBe(true);
 });
+
+test("run-start cleanup preserves review trees but purges old temp data", async () => {
+  const tmpRoot = join(scanRoot, ".Rclone-Extractor-tmp");
+  const review = await db!.store.get1<{ id: number }>(
+    "SELECT id FROM archives WHERE path='a/b.zip'",
+  );
+  const reviewTree = join(tmpRoot, "resume", String(review!.id), "b.zip");
+  const staleTree = join(tmpRoot, "resume", "999999", "old.zip");
+  const otherTemp = join(tmpRoot, "custom-temp", "old");
+  mkdirSync(reviewTree, { recursive: true });
+  writeFileSync(join(reviewTree, "review-data"), "keep");
+  mkdirSync(staleTree, { recursive: true });
+  writeFileSync(join(staleTree, "old-data"), "remove");
+  mkdirSync(otherTemp, { recursive: true });
+  writeFileSync(join(otherTemp, "old-data"), "remove");
+  await db!.store.run(
+    "UPDATE archives SET review_state='awaiting_review' WHERE id=?",
+    [review!.id],
+  );
+
+  await runEngine();
+
+  expect(existsSync(join(reviewTree, "review-data"))).toBe(true);
+  expect(existsSync(staleTree)).toBe(false);
+  expect(existsSync(otherTemp)).toBe(false);
+  await db!.store.run("UPDATE archives SET review_state='' WHERE id=?", [review!.id]);
+});
+
 
 test("done paths stay excluded on a later run", async () => {
   await runEngine();
