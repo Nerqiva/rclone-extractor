@@ -585,7 +585,7 @@ async function resetSequences(tables: string[]): Promise<void> {
   }
 }
 
-/** Purge app-owned numeric temp run dirs (same rules as the manual purge). */
+/** Purge app-owned numeric temp run dirs. */
 async function purgeAppTempDirs(): Promise<
   | { ok: true; purged: number; failed: number }
   | { ok: false }
@@ -686,28 +686,9 @@ async function reviewDecisionResponse(
 actions.post("/awaiting-review/:id/accept", (c) => reviewDecisionResponse(c, "accept"));
 actions.post("/awaiting-review/:id/reject", (c) => reviewDecisionResponse(c, "reject"));
 
-// Clear queues: allowed even while a task is running. Deletes queued
-// archives (and their log rows); a running engine skips rows that are no
-// longer queued. Run count, history and caches are untouched.
-actions.post("/maintenance/queues", async (c) => {
-  const ids = (
-    await store.query<{ id: number }>("SELECT id FROM archives WHERE status='queued'")
-  ).map((row) => Number(row.id));
-  if (ids.length > 0) {
-    const placeholders = ids.map(() => "?").join(",");
-    await store.run(
-      `DELETE FROM log_lines WHERE scope='archive' AND ref_id IN (${placeholders})`,
-      ids,
-    );
-    await store.run("DELETE FROM archives WHERE status='queued'");
-  }
-  const msg = ids.length > 0 ? `Cleared queue (${ids.length} archive(s)).` : "Queue is already empty.";
-  return c.html(`<p class="note">${esc(msg)}</p>`, 200, toastTriggerHeaders(msg));
-});
-
-// Shared wipe behind "Clear everything": deletes logs, runs and archives,
-// resets the sequences, and purges stale temp dirs.
-// Returns the purge note.
+// Shared wipe behind "Clear Everything": deletes logs, runs and archives,
+// resets the sequences, and purges stale temp dirs. Configuration settings
+// are not touched. Returns the purge note.
 async function wipeEverything(): Promise<string> {
   await store.run("DELETE FROM log_lines");
   await store.run("DELETE FROM runs");
@@ -724,61 +705,13 @@ async function wipeEverything(): Promise<string> {
   }
 }
 
-// Clear logs: wipes logs and errors only. Runs and archives are kept.
-actions.post("/maintenance/logs", async (c) => {
-  if (engineState.running) {
-    return c.html(running_guard, 200, running_guard_headers);
-  }
-  await store.run("DELETE FROM log_lines");
-  await store.run("UPDATE archives SET error_kind=NULL");
-  return c.html(
-    `<p class="note">Cleared logs and errors.</p>`,
-    200,
-    toastTriggerHeaders("Cleared logs and errors."),
-  );
-});
-
-/** Manual purge of stale temp dirs (boot/sweep parity). */
-actions.post("/maintenance/tmp-purge", async (c) => {
-  if (engineState.running) {
-    return c.html(running_guard, 200, running_guard_headers);
-  }
-  try {
-    const p = await purgeAppTempDirs();
-    const confNotice = pendingRcloneConfNotice();
-    if (!p.ok) {
-      return c.html(
-        `<p class="note err">tmp_dir is invalid; nothing purged.</p>`,
-        200,
-        toastTriggerHeaders(confNotice ?? "tmp_dir is invalid", "err"),
-      );
-    }
-    const none = p.purged === 0 && p.failed === 0;
-    const msg = none
-      ? "Temp directory is tidy"
-      : `Purged ${p.purged} stale item(s)`;
-    const detail = p.failed ? ` ${p.failed} could not be purged.` : "";
-    return c.html(
-      `<p class="note${p.failed ? " err" : ""}">${esc(msg)}.${esc(detail)}${confNotice ? ` ${esc(confNotice)}` : ""}</p>`,
-      200,
-      toastTriggerHeaders(confNotice ?? msg + detail, confNotice || p.failed ? "err" : "ok"),
-    );
-  } catch (e) {
-    return c.html(
-      `<p class="note err">Purge failed: ${esc(String(e))}</p>`,
-      200,
-      toastTriggerHeaders("Purge failed", "err"),
-    );
-  }
-});
-
 actions.post("/maintenance/all", async (c) => {
   if (engineState.running) {
     return c.html(running_guard, 200, running_guard_headers);
   }
   const purgeNote = await wipeEverything();
   return c.html(
-    `<p class="note">Cleared everything. Queue, history, logs, errors and temp dir.${esc(purgeNote)} Next run starts from #1.</p>`,
+    `<p class="note">Cleared everything except configuration settings. Queue, history, logs, errors, caches and temp dir.${esc(purgeNote)} Next run starts from #1.</p>`,
     200,
     toastTriggerHeaders("Cleared everything."),
   );

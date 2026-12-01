@@ -282,10 +282,9 @@ is not affected. Specifically:
 - The Progress page shows the **running task's** scan root, not the stored
   setting.
 - Still blocked while a task runs: **Import** (it replaces the database) and
-  the destructive maintenance actions (**Clear logs**, **Clear tmp
-  directory**, **Clear everything**). Password-protected **Delete/Restore**
-  are accepted: they are queued and executed when the current archive
-  finishes, with all checks repeated then. **Clear queues** stays available.
+  the destructive maintenance action (**Clear Everything**).
+  Password-protected **Delete/Restore** are accepted: they are queued and
+  executed when the current archive finishes, with all checks repeated then.
 
 ### Concurrent archives
 
@@ -561,19 +560,13 @@ a review decision or currently processing on any live run. Directories owned
 by another live run are preserved when the temp root is shared across
 instances. Each completed run also purges its own `run_<runid>` directory.
 The server does not sweep temp data at startup.
-The Configuration page also has a **Clear tmp directory** maintenance action.
 
-The Configuration page's maintenance actions (each asks for confirmation;
-all are disabled while a task is running except **Clear queues**):
+The Configuration page's Maintenance section has one action (it asks for
+confirmation and is disabled while a task is running):
 
-- **Clear queues** deletes queued archives (and their archive log rows).
-  even while a task is running; the running engine skips the deleted rows.
-  Run count, history and the archive cache are kept.
-- **Clear logs** wipes logs and errors only. Log lines and the `/errors`
-  failure index (`error_kind`). Runs and archives are kept.
-- **Clear tmp directory** purges stale app-owned `run_<digits>` dirs.
-- **Clear everything** wipes queue, history, logs, errors and the tmp
-  directory; next run starts from #1.
+- **Clear Everything** wipes queue, history, logs, errors, caches and
+  stale app-owned `run_<digits>` temp dirs, and resets ids so the next run
+  starts from #1. **Configuration settings are not cleared.**
 
 ### RcloneX
 
@@ -970,7 +963,7 @@ GET  /logs/archives-fragment                    (auth, per-run archive rows for 
 GET  /download/run/:id/all                       (auth, run log + errors + every archive log as one .txt)
 POST /run/start  /run/stop  /run/skip  /run/queue-toggle  /run/retry-failed  (auth)
 POST /config  /config/rclone-clear  /config/rclonex-clear  (auth)
-POST /maintenance/queues  /maintenance/logs  /maintenance/all  /maintenance/tmp-purge  (auth)
+POST /maintenance/all  (auth)
 GET  /download/run/:id  /download/archive/:id  (auth)
 GET  /download/archive-file/:id                   (auth, streams the archive itself; Range-resumable)
 GET  /download/archive-file/active                (auth, {"active": n} in-flight archive downloads)

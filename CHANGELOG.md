@@ -12,6 +12,12 @@ to `main`.
 ## [Unreleased]
 
 ### Changed
+- **Maintenance is one "Clear Everything" button.** The Configuration page
+  Maintenance section drops Clear queues, Clear logs and Clear tmp directory;
+  the single **Clear Everything** action wipes queue, history, logs, errors,
+  caches and stale temp dirs while keeping configuration settings. The
+  `POST /maintenance/queues`, `/maintenance/logs` and `/maintenance/tmp-purge`
+  endpoints are removed; `POST /maintenance/all` remains.
 - **Run paths are checked before saving or starting.** Invalid scan roots, app
   directories, or temporary directories now block configuration saves and run
   starts; rejected starts do not create a run record. Remote paths must name a
