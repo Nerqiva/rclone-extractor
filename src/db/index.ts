@@ -74,6 +74,15 @@ export async function initDb(): Promise<void> {
 async function initDbOnce(): Promise<void> {
   await store.init();
 
+  if (store.backend() === "postgres") {
+    await store.run("ALTER TABLE archives ADD COLUMN IF NOT EXISTS retry BOOLEAN NOT NULL DEFAULT FALSE");
+  } else {
+    const columns = await store.query<{ name: string }>("PRAGMA table_info(archives)");
+    if (!columns.some((column) => column.name === "retry")) {
+      await store.run("ALTER TABLE archives ADD COLUMN retry INTEGER NOT NULL DEFAULT 0");
+    }
+  }
+
   const seen = new Set<string>();
   const existing = await store.query<{ key: string; value: string }>(
     "SELECT key, value FROM settings",

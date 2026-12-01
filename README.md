@@ -736,7 +736,8 @@ token.
   auto-skipped: those archives were moved into a category and stay excluded
   from later scans.
 - **Start** does not re-queue `failed` archives. Use **Retry failed
-  archives** on the Errors page to re-queue them deliberately. Stale
+  archives** or a card's **Retry** button on the Errors page to queue them
+  ahead of ordinary work in the active or next run. Stale
   `processing` rows are always re-queued on boot/Start. Recovery is
   heartbeat-based: a run is only treated as crashed once its heartbeat
   (`runs.last_touch_at`, bumped while the engine lists, inspects and
@@ -859,8 +860,9 @@ instead of showing the newest one.
   deployments too.
 - The **Errors** page has a **Failed archives** section and one **Skipped
   archives** section covering password-protected, website/torrent dump, tiny
-  and other informational skips. A **Retry failed archives** button under
-  Failed archives re-queues failed rows for another run. Failed and password
+  and other informational skips. A **Retry failed archives** button and a
+  per-archive **Retry** button queue failed rows ahead of ordinary work in the
+  active or next run. Failed and password
   lists show at most 500 and 200 rows and say when more exist. It has a
   **Copy all** button for a tab-separated summary. Every card shows its Queue
   ID and the stage where it stopped; no error lines are inlined. The inline
@@ -971,7 +973,7 @@ GET  /download/run/:id  /download/archive/:id  (auth)
 GET  /download/archive-file/:id                   (auth, streams the archive itself; Range-resumable)
 GET  /download/archive-file/active                (auth, {"active": n} in-flight archive downloads)
 GET  /logs/archive/:id/fragment                   (auth)
-POST /archives/:id/delete  /archives/:id/restore  (auth)
+POST /archives/:id/delete  /archives/:id/restore  /archives/:id/retry  (auth)
 POST /export  /import                          (auth)
 GET  /healthz              "ok" (no auth)
 GET  /public/*             static files (no auth)

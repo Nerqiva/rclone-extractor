@@ -12,6 +12,7 @@ let getSetting: typeof import("../src/db").getSetting;
 let setSetting: typeof import("../src/db").setSetting;
 let readAll: typeof import("../src/log").readAll;
 let replaceListing: typeof import("../src/listing").replaceListing;
+let queueFailedArchives: typeof import("../src/engine").queueFailedArchives;
 let scanRoot: string;
 
 beforeAll(async () => {
@@ -20,6 +21,7 @@ beforeAll(async () => {
   delete process.env.DATABASE_URL;
 
   const binDir = join(base, "bin");
+  const retryRestored = join(base, "retry-restored");
   mkdirSync(binDir, { recursive: true });
   scanRoot = join(base, "scan");
   mkdirSync(scanRoot, { recursive: true });
@@ -28,7 +30,20 @@ beforeAll(async () => {
   const script = `#!/bin/sh
 # strip leading hard-coded --config <path> pair
 if [ "$1" = "--config" ]; then shift 2; fi
-if [ "$1" = "lsl" ]; then echo "present"; exit 0; fi
+if [ "$1" = "lsl" ]; then
+  case "$*" in
+    *retry-me.zip*)
+      case "$*" in
+        *failed_archives/corrupted_archives*) [ -f "${retryRestored}" ] && exit 3 || { echo present; exit 0; } ;;
+        *) [ -f "${retryRestored}" ] && { echo present; exit 0; } || exit 3 ;;
+      esac ;;
+  esac
+  echo "present"; exit 0
+fi
+if [ "$1" = "moveto" ]; then
+  case "$*" in *retry-me.zip*) touch "${retryRestored}";; esac
+  exit 0
+fi
 if [ "$1" = "lsf" ]; then
   case "$*" in
     *Rclone-Extractor-tmp*) echo "./big.bin;100000"; exit 0 ;;
@@ -83,6 +98,7 @@ exit 0
 
   const eng = await import("../src/engine");
   runEngine = eng.runEngine;
+  queueFailedArchives = eng.queueFailedArchives;
   engineState = eng.engineState;
   readAll = (await import("../src/log")).readAll;
 
@@ -170,6 +186,60 @@ test("per-archive log marks the failing command and holds raw binary output", as
   expect(lines.some((line) => line.includes("$ [Extracting]") && line.includes("archive extract"))).toBe(true);
   expect(lines.some((line) => line.includes("---"))).toBe(true);
   expect(lines.some((line) => line.includes("skipped ("))).toBe(false);
+});
+
+test("failed archives can be queued for retry without starting a run", async () => {
+  await db!.store.run(
+    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at, parts) VALUES('retry-me.zip', 10, 'failed', 'corrupted', 't', 't', '[]')",
+  );
+  const row = await db!.store.get1<{ id: number; retry: number; status: string }>(
+    "SELECT id, retry, status FROM archives WHERE path='retry-me.zip'",
+  );
+  expect(row?.status).toBe("failed");
+  const result = await queueFailedArchives([Number(row!.id)]);
+  expect(result).toEqual({ ok: true, queued: 1 });
+  const queued = await db!.store.get1<{ retry: number; status: string }>(
+    "SELECT retry, status FROM archives WHERE id=?", [row!.id],
+  );
+  expect(queued?.status).toBe("queued");
+  expect(Boolean(queued?.retry)).toBe(true);
+  expect(engineState.running).toBe(false);
+  await runEngine();
+  const retried = await db!.store.get1<{ retry: number; status: string }>(
+    "SELECT retry, status FROM archives WHERE id=?", [row!.id],
+  );
+  expect(retried?.status).toBe("done");
+  expect(Boolean(retried?.retry)).toBe(false);
+  await db!.store.run("DELETE FROM archives WHERE id=?", [row!.id]);
+});
+
+test("live retries are inserted before ordinary queued work", async () => {
+  await db!.store.run(
+    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at, parts) VALUES('live-retry.zip', 10, 'failed', 'other', 't', 't', '[]')",
+  );
+  const row = await db!.store.get1<{ id: number }>("SELECT id FROM archives WHERE path='live-retry.zip'");
+  const wasRunning = engineState.running;
+  const oldStage = engineState.stage;
+  const oldAcceptingRetries = engineState.acceptingRetries;
+  const oldJobs = engineState.jobs;
+  const oldTotal = engineState.total;
+  engineState.running = true;
+  engineState.stage = "extracting";
+  engineState.acceptingRetries = true;
+  engineState.jobs = new Map([[999999, {
+    id: 999999, rel: "ordinary.zip", order: 0, status: "queued", phase: "", command: "", stats: null,
+    attempt: 0, cooldownUntil: 0, skipArchive: false, queueSkipped: false, parts: [], finishedAt: "",
+  }]]);
+  const result = await queueFailedArchives([Number(row!.id)]);
+  expect(result).toEqual({ ok: true, queued: 1 });
+  expect([...engineState.jobs.values()].filter((job) => job.status === "queued").map((job) => job.rel))
+    .toEqual(["live-retry.zip", "ordinary.zip"]);
+  engineState.running = wasRunning;
+  engineState.stage = oldStage;
+  engineState.acceptingRetries = oldAcceptingRetries;
+  engineState.jobs = oldJobs;
+  engineState.total = oldTotal;
+  await db!.store.run("DELETE FROM archives WHERE id=?", [row!.id]);
 });
 
 test("archive log separates each command with a marker", async () => {

@@ -66,7 +66,7 @@ export function relativeTime(iso: string): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-function errorCard(r: ErrorRow): string {
+function errorCard(r: ErrorRow, canRetry = false): string {
   const cls = kind_class[r.error_kind] || "err";
   const name = baseNameOf(r.path) || r.path;
   const idAttr = encodeURIComponent(String(r.id));
@@ -94,6 +94,7 @@ function errorCard(r: ErrorRow): string {
         <div class="error-card-foot">
           <span class="muted" title="${esc(r.updated_at)}">${esc(relativeTime(r.updated_at))}</span>
           <span class="error-actions">
+            ${canRetry ? `<button class="btn small primary" type="button" hx-post="/archives/${idAttr}/retry" hx-swap="none" title="Retry this archive">Retry</button>` : ""}
             ${actions}
           </span>
         </div>
@@ -105,14 +106,14 @@ export function renderFailureCards(rows: ErrorRow[]): string {
   const failures = rows.filter((r) => !isInformationalKind(r.error_kind));
   const notice = capNotice(rows.length, 500, "archives with errors");
   if (!failures.length) return `${notice}${emptyState("<p>No failed archives.</p>")}`;
-  const retry = `<div class="retry-bar"><form hx-post="/run/retry-failed" hx-swap="none"><button class="btn small primary" type="submit" title="Re-queue failed archives for another run">Retry failed archives</button></form></div>`;
-  return `${notice}${retry}<div class="error-grid">${failures.map(errorCard).join("")}</div>`;
+  const retry = `<div class="retry-bar"><form hx-post="/run/retry-failed" hx-swap="none"><button class="btn small primary" type="submit" title="Re-queue failed archives">Retry failed archives</button></form></div>`;
+  return `${notice}${retry}<div class="error-grid">${failures.map((row) => errorCard(row, true)).join("")}</div>`;
 }
 
 export function renderSkipCards(rows: ErrorRow[]): string {
   const skips = rows.filter((r) => isInformationalKind(r.error_kind));
   return skips.length
-    ? `<div class="error-grid">${skips.map(errorCard).join("")}</div>`
+    ? `<div class="error-grid">${skips.map((row) => errorCard(row)).join("")}</div>`
     : "";
 }
 

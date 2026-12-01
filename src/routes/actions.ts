@@ -15,6 +15,7 @@ import {
   parseCooldownSeconds,
   parseInspectionDelayMinutes,
   applyPendingReviewDecisions,
+  queueFailedArchives,
 } from "../engine";
 import { esc, toastTriggerHeaders } from "../ui";
 import { normalizeRcloneConf } from "../rcloneconf";
@@ -51,7 +52,7 @@ export const actions = new Hono();
 
 let startClaimed = false;
 
-async function startRun(c: Context, retryFailed: boolean) {
+async function startRun(c: Context) {
   if (!engineState.running && !engineState.starting && !startClaimed) {
     startClaimed = true;
     try {
@@ -60,14 +61,6 @@ async function startRun(c: Context, retryFailed: boolean) {
       if (pathProblems.length) {
         const message = pathProblems.map((problem) => problem.message).join(" ");
         return c.html(controlsFragment(), 200, toastTriggerHeaders(message, "err"));
-      }
-      if (retryFailed) {
-        const failed = await store.query<{ id: number | string }>(
-          "SELECT id FROM archives WHERE status='failed'",
-        );
-        for (const row of failed) {
-          await setArchiveStatus(Number(row.id), "queued", null);
-        }
       }
       await setSetting("cancel", "0");
       // Settle the rclone.conf working copy up front so a read-only DATA_DIR
@@ -93,8 +86,22 @@ async function startRun(c: Context, retryFailed: boolean) {
   return c.html(controlsFragment(), 200, toastTriggerHeaders("A task is already running.", "err"));
 }
 
-actions.post("/run/start", (c) => startRun(c, false));
-actions.post("/run/retry-failed", (c) => startRun(c, true));
+actions.post("/run/start", (c) => startRun(c));
+
+async function retryArchives(c: Context, ids?: number[]) {
+  const result = await queueFailedArchives(ids);
+  const currentRun = engineState.running && engineState.acceptingRetries;
+  const message = result.ok
+    ? `${result.queued} failed archive(s) queued for retry${currentRun ? " in the current run" : " for the next run"}.`
+    : result.message;
+  return c.html(controlsFragment(), 200, toastTriggerHeaders(message, result.ok ? "ok" : "err"));
+}
+
+actions.post("/run/retry-failed", (c) => retryArchives(c));
+actions.post("/archives/:id/retry", (c) => {
+  const id = Number(c.req.param("id"));
+  return retryArchives(c, Number.isInteger(id) && id > 0 ? [id] : []);
+});
 
 actions.post("/run/stop", async (c) => {
   const form = await c.req.formData().catch(() => null);
