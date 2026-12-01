@@ -14,6 +14,7 @@ let readAll: typeof import("../src/log").readAll;
 let replaceListing: typeof import("../src/listing").replaceListing;
 let queueFailedArchives: typeof import("../src/engine").queueFailedArchives;
 let scanRoot: string;
+let initialRunId = 0;
 
 beforeAll(async () => {
   const base = mkdtempSync(join(tmpdir(), "rx-s3-"));
@@ -76,6 +77,8 @@ if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
 fi
 if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then
   case "$3" in
+    *failed_archives/corrupted_archives/retry-me.zip*) exit 0 ;;
+    *missing-retry.zip*) echo 'source file not found (HTTP 404)' 1>&2; exit 1 ;;
     *b.zip*) exit 0 ;;
     *c.zip*) echo "password required" 1>&2; exit 1 ;;
   esac
@@ -103,6 +106,7 @@ exit 0
   readAll = (await import("../src/log")).readAll;
 
   await runEngine();
+  initialRunId = engineState.runId;
 });
 
 beforeEach(async () => {
@@ -205,6 +209,10 @@ test("failed archives can be queued for retry without starting a run", async () 
   expect(Boolean(queued?.retry)).toBe(true);
   expect(engineState.running).toBe(false);
   await runEngine();
+  const retryLines = await readAll({ scope: "archive", refId: Number(row!.id), kind: "extract" });
+  expect(retryLines.some((line) => line.includes("failed_archives/corrupted_archives/retry-me.zip"))).toBe(true);
+  expect(retryLines.some((line) => line.includes(`archive extract ${scanRoot}/app/failed_archives/corrupted_archives/retry-me.zip`))).toBe(true);
+  expect(retryLines.some((line) => line.includes(`moveto ${scanRoot}/app/failed_archives/corrupted_archives/retry-me.zip ${scanRoot}/retry-me.zip`))).toBe(false);
   const retried = await db!.store.get1<{ retry: number; status: string }>(
     "SELECT retry, status FROM archives WHERE id=?", [row!.id],
   );
@@ -242,6 +250,22 @@ test("live retries are inserted before ordinary queued work", async () => {
   await db!.store.run("DELETE FROM archives WHERE id=?", [row!.id]);
 });
 
+test("an extraction source 404 stops before inspection and remains failed", async () => {
+  await db!.store.run(
+    "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at, parts) VALUES('missing-retry.zip', 10, 'failed', 'other', 't', 't', '[]')",
+  );
+  const row = await db!.store.get1<{ id: number }>("SELECT id FROM archives WHERE path='missing-retry.zip'");
+  await queueFailedArchives([Number(row!.id)]);
+  await runEngine();
+  const failed = await db!.store.get1<{ status: string; error_kind: string }>(
+    "SELECT status, error_kind FROM archives WHERE id=?", [row!.id],
+  );
+  expect(failed).toEqual({ status: "failed", error_kind: "source_missing" });
+  const lines = await readAll({ scope: "archive", refId: Number(row!.id), kind: "extract" });
+  expect(lines.some((line) => line.includes("archive list"))).toBe(false);
+  await db!.store.run("DELETE FROM archives WHERE id=?", [row!.id]);
+});
+
 test("archive log separates each command with a marker", async () => {
   const row = await db!.store.get1<{ id: number }>(
     "SELECT id FROM archives WHERE path='a/b.zip'",
@@ -259,7 +283,7 @@ test("archive log separates each command with a marker", async () => {
 test("promote command excludes the tmp workspace from the destination", async () => {
   const main = await readAll({
     scope: "run",
-    refId: engineState.runId,
+    refId: initialRunId,
     kind: "main",
   });
   expect(
@@ -276,7 +300,7 @@ test("promote command excludes the tmp workspace from the destination", async ()
 test("run dir is purged and rmdir is never used after processing", async () => {
   const main = await readAll({
     scope: "run",
-    refId: engineState.runId,
+    refId: initialRunId,
     kind: "main",
   });
   expect(main.some((line) => line.includes("rmdir"))).toBe(false);

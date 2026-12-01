@@ -932,12 +932,13 @@ export class Rclone {
     onStats?: (stats: ExtractStats) => void,
     extraFlags: string[] = [],
     env?: Record<string, string>,
+    sourcePath?: string,
   ): Promise<Outcome> {
     assertSafeRel(rel);
     const args = [
       "archive",
       "extract",
-      `${this.root}/${rel}`,
+      sourcePath ?? `${this.root}/${rel}`,
       this.fullPath(tmp),
       "--stats",
       "1s",

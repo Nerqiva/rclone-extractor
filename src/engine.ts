@@ -473,6 +473,12 @@ function categoryMoveDetail(moved: CategoryMove): string {
   return [`$ ${moved.command}`, ...moved.tail, moved.stderr].filter(Boolean).join("\n");
 }
 
+function isMissingArchiveSource(outcome: Outcome): boolean {
+  return outcome.code === 3 || outcome.code === 4 || /\b(?:404|not found|does not exist|no such file)\b/i.test(
+    `${outcome.tail.join("\n")}\n${outcome.stderr}`,
+  );
+}
+
 async function moveRelsToCategory(
   rc: Rclone,
   spec: AppDirSpec,
@@ -480,8 +486,11 @@ async function moveRelsToCategory(
   rels: string[],
   ref: RcloneRef,
   onStats?: (stats: ExtractStats) => void,
+  sourceRoot?: string,
 ): Promise<CategoryMove> {
-  for (const rel of rels) {
+  const sources = rels.map((rel) => `${sourceRoot ?? rc.root}/${rel}`);
+  for (let i = 0; i < rels.length; i++) {
+    const rel = rels[i];
     if (!isSafeRel(rel)) {
       return {
         code: 1,
@@ -491,7 +500,7 @@ async function moveRelsToCategory(
         sourceMissing: false,
       };
     }
-    if ((await rc.existsPath(rel)) === false) {
+    if ((await rc.existsFullPath(sources[i])) === false) {
       return {
         code: 4,
         tail: [],
@@ -501,7 +510,26 @@ async function moveRelsToCategory(
       };
     }
   }
-  const moved = await rc.moveToCategory(rels, spec, category, ref, onStats);
+  let moved: Outcome;
+  if (sourceRoot) {
+    moved = { code: 0, tail: [], stderr: "", command: "" };
+    for (let i = 0; i < rels.length; i++) {
+      const dest = categoryPath(spec, category, rels[i]);
+      const part = await rc.moveToPath(sources[i], dest, ref);
+      moved.tail.push(...part.tail);
+      moved.stderr += part.stderr;
+      moved.command += `${moved.command ? "\n" : ""}${part.command}`;
+      if (part.code !== 0) {
+        moved.code = part.code;
+        for (let j = i - 1; j >= 0; j--) {
+          await rc.moveToPath(categoryPath(spec, category, rels[j]), sources[j], ref);
+        }
+        break;
+      }
+    }
+  } else {
+    moved = await rc.moveToCategory(rels, spec, category, ref, onStats);
+  }
   return { ...moved, sourceMissing: moved.code === 3 || moved.code === 4 };
 }
 
@@ -1514,38 +1542,9 @@ async function runEngineBody(): Promise<void> {
         await recordOutcome(job, "failed");
         return;
       }
-      if (job.retryCategory) {
-        const source = categoryPath(appSpec, job.retryCategory, rel);
-        const sourceExists = await rc.existsFullPath(source);
-        const destinationExists = await rc.existsPath(rel);
-        if (sourceExists === false && destinationExists === true) {
-          job.retryCategory = undefined;
-          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
-        } else if (sourceExists !== true || destinationExists !== false) {
-          const issue = sourceExists !== true ? "failed archive source is missing" : "original archive path already exists";
-          if (sourceExists !== true) {
-            await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
-            await setArchiveStatus(row.id, "failed", "source_missing");
-          } else {
-            await setArchiveStatus(row.id, "failed");
-          }
-          await markRunTouch(Number(row.id), runRowId);
-          warn(`${issue}: ${rel}`);
-          await recordOutcome(job, "failed");
-          return;
-        } else {
-          const restored = await rc.moveToPath(source, `${rc.root}/${rel}`, { scope: "archive", refId: row.id, kind: "extract" });
-          if (restored.code !== 0) {
-            await setArchiveStatus(row.id, "failed");
-            await markRunTouch(Number(row.id), runRowId);
-            warn(`could not restore failed archive: ${rel}`);
-            await recordOutcome(job, "failed");
-            return;
-          }
-          job.retryCategory = undefined;
-          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
-        }
-      }
+      const archiveSource = job.retryCategory
+        ? categoryPath(appSpec, job.retryCategory, rel)
+        : `${rc.root}/${rel}`;
       job.phase = "";
       job.stats = null;
       engineState.activeIds.add(job.id);
@@ -1615,6 +1614,7 @@ async function runEngineBody(): Promise<void> {
               [rel, ...job.parts],
               ref,
               statsTracker(runRowId, job),
+              job.retryCategory ? `${appSpec.value}/${job.retryCategory}` : undefined,
             ),
           {
             label: `${label} ${[rel, ...job.parts].join(", ")} to ${category}`,
@@ -1642,6 +1642,8 @@ async function runEngineBody(): Promise<void> {
           fail(`category move failed: ${rel}`, categoryMoveDetail(moved));
           result = "failed";
         } else {
+          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
+          job.retryCategory = undefined;
           await setArchiveStatus(row.id, "auto_skipped", reason);
           warn(`skipped (${reason}): ${rel} [${detail}]`);
           result = "skipped";
@@ -1653,9 +1655,30 @@ async function runEngineBody(): Promise<void> {
         detail: string,
       ) => {
         await purgeTmp(errorKind);
-        const moved = await moveToCategory(category, `move`);
+        const alreadyInCategory = job.retryCategory === category;
+        const moved = alreadyInCategory
+          ? { code: 0, tail: [], stderr: "", command: "", sourceMissing: false }
+          : await withRetries(
+              job,
+              policy,
+              () => moveRelsToCategory(
+                rc,
+                appSpec,
+                category,
+                [rel, ...job.parts],
+                ref,
+                statsTracker(runRowId, job),
+                job.retryCategory ? `${appSpec.value}/${job.retryCategory}` : undefined,
+              ),
+              {
+                label: `move ${rel} to ${category}`,
+                log: (line) => logger.info(line),
+                retryable: (outcome) => !outcome.sourceMissing,
+              },
+            );
         await markRunTouch(Number(row.id), runRowId);
         await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
+        job.retryCategory = undefined;
         const kind = moved.sourceMissing ? "source_missing" : errorKind;
         await setArchiveStatus(row.id, "failed", kind);
         fail(
@@ -1683,6 +1706,8 @@ async function runEngineBody(): Promise<void> {
           fail(`category move failed: ${rel}`, categoryMoveDetail(moved));
           result = "failed";
         } else {
+          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
+          job.retryCategory = undefined;
           await setArchiveStatus(row.id, "done", null);
           logger.info(`done: ${rel}`);
           result = "done";
@@ -1706,6 +1731,8 @@ async function runEngineBody(): Promise<void> {
           runRowId,
         );
         if (placed) {
+          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
+          job.retryCategory = undefined;
           await setArchiveStatus(row.id, "awaiting_review", null);
           await markRunTouch(Number(row.id), runRowId);
           logger.info(`awaiting review: ${rel}`);
@@ -1716,6 +1743,19 @@ async function runEngineBody(): Promise<void> {
       };
 
       try {
+        if (job.retryCategory) {
+          const source = categoryPath(appSpec, job.retryCategory, rel);
+          if ((await rc.existsFullPath(source)) !== true) {
+            await finalizeFailed("failed_archives/other", "source_missing", `failed archive source is missing: ${rel}`);
+            return;
+          }
+          for (const part of job.parts) {
+            if ((await rc.existsFullPath(categoryPath(appSpec, job.retryCategory, part))) !== true) {
+              await finalizeFailed("failed_archives/other", "source_missing", `failed archive part is missing: ${part}`);
+              return;
+            }
+          }
+        }
         setStage("Extracting");
         const runPartialInspection = async () => {
           if (extractionDone || partialVerdict || job.skipArchive) return;
@@ -1762,6 +1802,7 @@ async function runEngineBody(): Promise<void> {
               statsTracker(runRowId, job),
               rclonexRc ? rclonexFlags : undefined,
               rclonexRc ? rclonexEnv : undefined,
+              archiveSource,
             ),
           {
             label: `extract ${rel}`,
@@ -1769,7 +1810,8 @@ async function runEngineBody(): Promise<void> {
             // Passwords and a verdict from the in-flight check are terminal.
             retryable: (outcome) =>
               !partialVerdict &&
-              !password_error.test(`${outcome.tail.join("\n")}\n${outcome.stderr}`),
+              !password_error.test(`${outcome.tail.join("\n")}\n${outcome.stderr}`) &&
+              !isMissingArchiveSource(outcome),
           },
         );
         clearPartialTimer();
@@ -1784,6 +1826,12 @@ async function runEngineBody(): Promise<void> {
           const all = `${ex.tail.join("\n")}\n${ex.stderr}`;
           if (password_error.test(all)) {
             await finalizeSkip("password", `$ ${ex.command}`);
+          } else if (isMissingArchiveSource(ex)) {
+            await purgeTmp("source missing");
+            await finalizeFailed("failed_archives/other", "source_missing", "");
+            await markRunTouch(Number(row.id), runRowId);
+            warn(`archive source missing during extraction: ${rel}`);
+            result = "failed";
           } else if (ex.extractResult?.kind === "stopped") {
             await finalizeFailed(
               "failed_archives/other",
