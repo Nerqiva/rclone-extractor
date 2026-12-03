@@ -85,6 +85,8 @@ if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
   esac
 fi
 if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then
+  mkdir -p "$4"
+  echo extracted > "$4/resumable-data"
   case "$3" in
     *failed_archives/corrupted_archives/retry-me.zip*) exit 0 ;;
     *missing-retry.zip*) echo 'source file not found (HTTP 404)' 1>&2; exit 1 ;;
@@ -264,6 +266,9 @@ test("an extraction source 404 stops before inspection and remains failed", asyn
     "INSERT INTO archives(path, size, status, error_kind, created_at, updated_at, parts) VALUES('missing-retry.zip', 10, 'failed', 'other', 't', 't', '[]')",
   );
   const row = await db!.store.get1<{ id: number }>("SELECT id FROM archives WHERE path='missing-retry.zip'");
+  const resumeDir = join(scanRoot, ".Rclone-Extractor-tmp", "extrated-data", String(row!.id));
+  mkdirSync(resumeDir, { recursive: true });
+  writeFileSync(join(resumeDir, "resumable-data"), "previous extraction data");
   await queueFailedArchives([Number(row!.id)]);
   await runEngine();
   const failed = await db!.store.get1<{ status: string; error_kind: string }>(
@@ -272,6 +277,7 @@ test("an extraction source 404 stops before inspection and remains failed", asyn
   expect(failed).toEqual({ status: "failed", error_kind: "source_missing" });
   const lines = await readAll({ scope: "archive", refId: Number(row!.id), kind: "extract" });
   expect(lines.some((line) => line.includes("archive list"))).toBe(false);
+  expect(existsSync(join(scanRoot, ".Rclone-Extractor-tmp", "extrated-data", String(row!.id), "resumable-data"))).toBe(true);
   await db!.store.run("DELETE FROM archives WHERE id=?", [row!.id]);
 });
 
@@ -306,30 +312,29 @@ test("promote command excludes the tmp workspace from the destination", async ()
   ).toBe(true);
 });
 
-test("run dir is purged and rmdir is never used after processing", async () => {
+test("successful extraction data is purged after promotion", async () => {
   const main = await readAll({
     scope: "run",
     refId: initialRunId,
     kind: "main",
   });
-  expect(main.some((line) => line.includes("rmdir"))).toBe(false);
   expect(
     main.some(
       (line) =>
         line.includes("$ rclone") &&
         line.includes("purge") &&
-        /\.Rclone-Extractor-tmp\/run_\d+["']?\s*$/.test(line),
+        line.includes("/.Rclone-Extractor-tmp/extrated-data/"),
     ),
   ).toBe(true);
 });
 
-test("run-start cleanup preserves review trees but purges old temp data", async () => {
+test("run start preserves retained extraction data", async () => {
   const tmpRoot = join(scanRoot, ".Rclone-Extractor-tmp");
   const review = await db!.store.get1<{ id: number }>(
     "SELECT id FROM archives WHERE path='a/b.zip'",
   );
-  const reviewTree = join(tmpRoot, "resume", String(review!.id), "b.zip");
-  const staleTree = join(tmpRoot, "resume", "999999", "old.zip");
+  const reviewTree = join(tmpRoot, "extrated-data", String(review!.id));
+  const staleTree = join(tmpRoot, "extrated-data", "999999");
   const otherTemp = join(tmpRoot, "custom-temp", "old");
   mkdirSync(reviewTree, { recursive: true });
   writeFileSync(join(reviewTree, "review-data"), "keep");
@@ -345,8 +350,8 @@ test("run-start cleanup preserves review trees but purges old temp data", async 
   await runEngine();
 
   expect(existsSync(join(reviewTree, "review-data"))).toBe(true);
-  expect(existsSync(staleTree)).toBe(false);
-  expect(existsSync(otherTemp)).toBe(false);
+  expect(existsSync(join(staleTree, "old-data"))).toBe(true);
+  expect(existsSync(join(otherTemp, "old-data"))).toBe(true);
   await db!.store.run("UPDATE archives SET review_state='' WHERE id=?", [review!.id]);
 });
 

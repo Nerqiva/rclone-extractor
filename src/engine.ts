@@ -48,9 +48,7 @@ import {
 } from "./listing";
 import {
   tmpRootPath,
-  tmpRunDir,
-  tmpResumeDir,
-  tmpResumeStemDir,
+  tmpExtractedDataDir,
   tmpTopSegment,
   isTmpDirPath,
 } from "./tmpdir";
@@ -560,6 +558,7 @@ export async function applyPendingReviewDecisions(): Promise<number> {
       const rels = [rel, ...parseArchiveParts(row.parts)];
       if (row.review_decision === "accept") {
         const dataPath = String(row.review_data_path ?? "");
+        let promotedTmp = false;
         if (dataPath && (await rc.existsFullPath(dataPath)) === true) {
           const promoted = await rc.promote(rel, dataPath, ref, tmpTop);
           if (promoted.code !== 0) {
@@ -567,6 +566,7 @@ export async function applyPendingReviewDecisions(): Promise<number> {
             applied++;
             continue;
           }
+          promotedTmp = dataPath === tmpExtractedDataDir(tmpRoot ?? "", row.id);
         }
         const moved = await moveRelsToCategory(
           rc,
@@ -581,11 +581,10 @@ export async function applyPendingReviewDecisions(): Promise<number> {
           await markReviewApplied(row.id, "failed", "other");
         } else {
           await markReviewApplied(row.id, "partially_extracted", null);
-          if (tmpRoot) await rc.purge(tmpResumeDir(tmpRoot, row.id), ref);
+          if (promotedTmp && tmpRoot) await rc.purge(tmpExtractedDataDir(tmpRoot, row.id), ref);
         }
       } else {
         const dataPath = String(row.review_data_path ?? "");
-        if (dataPath) await rc.purge(dataPath, ref);
         const moved = await moveRelsToCategory(
           rc,
           appSpec,
@@ -598,6 +597,7 @@ export async function applyPendingReviewDecisions(): Promise<number> {
         } else {
           await markReviewApplied(row.id, "failed", "review_rejected");
         }
+        if (dataPath) await rc.purge(dataPath, ref);
       }
       applied++;
     } catch {
@@ -1109,40 +1109,6 @@ async function runEngineBody(): Promise<void> {
     engineState.running = false;
   };
 
-  // Remove only this run's temp tree at run end. Never the shared temp root,
-  // which may hold another run's data. Called on every outcome, including an
-  // app error, so a failed or stopped run does not leave extracted data behind.
-  let runTmpPurged = false;
-  const purgeRunTempDir = async (rc?: Rclone): Promise<void> => {
-    if (runTmpPurged || !runRowId || !tmpRoot) return;
-    runTmpPurged = true;
-    const tmpRootNorm = tmpRoot.replace(/\/+$/, "");
-    const runDir = tmpRunDir(tmpRootNorm, runRowId);
-    const tmpRootIsSafe =
-      tmpRootNorm.length > 1 &&
-      tmpRootNorm !== "/" &&
-      !tmpRootNorm.endsWith(":") &&
-      !/^[A-Za-z]:[\\/]?$/.test(tmpRootNorm) &&
-      runDir === tmpRunDir(tmpRootNorm, runRowId);
-    if (!tmpRootIsSafe) {
-      logger?.info(`left ${runDir} in place (temp root not safe to purge)`);
-      return;
-    }
-    try {
-      const runner =
-        rc ??
-        (await Rclone.fromSettings(logger ?? undefined, runConf ? { confPath: runConf } : {}));
-      const purged = await runner.purge(runDir);
-      if (purged.code === 0) {
-        logger?.info(`purged ${runDir}`);
-      } else {
-        logger?.info(`left ${runDir} in place (${purged.stderr.trim() || "purge failed"})`);
-      }
-    } catch (e) {
-      logger?.info(`left ${runDir} in place (${String(e)})`);
-    }
-  };
-
   const startedAt = now();
   try {
     runRowId = await store.insertReturningId(
@@ -1238,77 +1204,6 @@ async function runEngineBody(): Promise<void> {
     // Absolute when tmp_dir is a remote/local path; inside root otherwise.
     tmpRoot = tmpRootPath(scanRoot, tmpSpec);
     const tmpTop = tmpTopSegment(tmpSpec);
-    // Clear old app temp data at run start, except trees awaiting a review decision.
-    setActivity("Purging temp");
-    try {
-      const keepResumeIds = new Set(
-        (await store.query<{ id: number | string }>(
-          "SELECT id FROM archives WHERE review_state IN ('awaiting_review','pending','applying')",
-        )).map((row) => Number(row.id)),
-      );
-      const liveIds = await liveRunIds();
-      if (liveIds.size) {
-        const activeArchiveIds = await store.query<{ id: number | string }>(
-          `SELECT id FROM archives WHERE status='processing' AND last_run_id IN (${[...liveIds].map(() => "?").join(",")})`,
-          [...liveIds],
-        );
-        for (const row of activeArchiveIds) keepResumeIds.add(Number(row.id));
-      }
-      const currentWork = await store.get1<{ id: number }>(
-        "SELECT id FROM archives WHERE status='processing' AND last_run_id=? LIMIT 1",
-        [runRowId],
-      );
-      if (currentWork) keepResumeIds.add(Number(currentWork.id));
-      const topDirs = await rc.listTopDirs(tmpRoot);
-      const res = { purged: [] as string[], skipped: [] as string[], failed: [] as string[] };
-      for (const name of topDirs) {
-        const resumeMatch = name === "resume";
-        const runMatch = /^run_(\d+)$/.exec(name);
-        if (resumeMatch) {
-          const resumeDirs = await rc.listTopDirs(`${tmpRoot}/${name}`);
-          for (const id of resumeDirs) {
-            if (!/^\d+$/.test(id) || keepResumeIds.has(Number(id))) {
-              res.skipped.push(`${name}/${id}`);
-              continue;
-            }
-            const purged = await rc.purge(`${tmpRoot}/${name}/${id}`);
-            if (purged.code === 0) res.purged.push(`${name}/${id}`);
-            else res.failed.push(`${name}/${id}`);
-          }
-          continue;
-        }
-        if (runMatch && Number(runMatch[1]) !== runRowId) {
-          if (liveIds.has(Number(runMatch[1]))) {
-            res.skipped.push(name);
-            continue;
-          }
-          const purged = await rc.purge(`${tmpRoot}/${name}`);
-          if (purged.code === 0) res.purged.push(name);
-          else res.failed.push(name);
-          continue;
-        }
-        const purged = await rc.purge(`${tmpRoot}/${name}`);
-        if (purged.code === 0) res.purged.push(name);
-        else res.failed.push(name);
-      }
-      if (res.purged.length) {
-        logger.info(
-          `purged ${res.purged.length} temp item(s): ${res.purged.join(", ")}`,
-        );
-      }
-      if (res.failed.length) {
-        logger.warn(`could not purge temp item(s): ${res.failed.join(", ")}`);
-      }
-      if (res.skipped.length) {
-        logger.info(`kept temp item(s): ${res.skipped.join(", ")}`);
-      }
-      setActivity("");
-    } catch (e) {
-      logger.warn(`temp sweep failed: ${e}`);
-    } finally {
-      setActivity("");
-    }
-
     const queueMax = clampQueueMax(cfg["queue_max"] ?? "500");
     const maxArchiveSize = clampArchiveSize(cfg["max_archive_size"] ?? "0");
     const minArchiveSize = clampArchiveSize(cfg["min_archive_size"] ?? "0");
@@ -1579,10 +1474,9 @@ async function runEngineBody(): Promise<void> {
       await markRunTouch(Number(row.id), runRowId);
       logger.info(`archive #${row.id} started: ${rel}`);
 
-      const baseName = baseNameOf(rel);
       const extractor = rclonexRc ?? rc;
-      const tmp = tmpResumeStemDir(tmpRoot, row.id, stem(baseName));
-      const archiveTmpDir = tmpResumeDir(tmpRoot, row.id);
+      const tmp = tmpExtractedDataDir(tmpRoot, row.id);
+      const archiveTmpDir = tmp;
       const ref = { scope: "archive" as const, refId: row.id, kind: "extract" as const };
       // Stamp the stage onto every runner so each command marker in this
       // archive's log reads stage -> command -> native output. The inspection
@@ -1608,7 +1502,6 @@ async function runEngineBody(): Promise<void> {
       };
       const purgeTmp = async (reason: string): Promise<void> => {
         if (tmpPurged) return;
-        tmpPurged = true;
         setStage("Cleaning up");
         try {
           const purged = await rc.purge(archiveTmpDir, ref);
@@ -1616,6 +1509,8 @@ async function runEngineBody(): Promise<void> {
             warn(
               `temp purge failed (${reason}): ${archiveTmpDir} [$ ${purged.command}] ${purged.stderr.trim() || "unknown error"}`,
             );
+          } else {
+            tmpPurged = true;
           }
         } catch (e) {
           warn(`temp purge failed (${reason}): ${String(e)}`);
@@ -1676,7 +1571,6 @@ async function runEngineBody(): Promise<void> {
         errorKind: string,
         detail: string,
       ) => {
-        await purgeTmp(errorKind);
         const alreadyInCategory = job.retryCategory === category;
         const moved = alreadyInCategory
           ? { code: 0, tail: [], stderr: "", command: "", sourceMissing: false }
@@ -1710,7 +1604,6 @@ async function runEngineBody(): Promise<void> {
         result = "failed";
       };
       const finalizeDone = async (category: Category) => {
-        await purgeTmp("done");
         throwIfSkipArchive(job);
         const moved = await moveToCategory(category, `move`);
         await markRunTouch(Number(row.id), runRowId);
@@ -1728,6 +1621,7 @@ async function runEngineBody(): Promise<void> {
           fail(`category move failed: ${rel}`, categoryMoveDetail(moved));
           result = "failed";
         } else {
+          await purgeTmp("promoted");
           await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
           job.retryCategory = undefined;
           await setArchiveStatus(row.id, "done", null);
@@ -1849,7 +1743,6 @@ async function runEngineBody(): Promise<void> {
           if (password_error.test(all)) {
             await finalizeSkip("password", `$ ${ex.command}`);
           } else if (isMissingArchiveSource(ex)) {
-            await purgeTmp("source missing");
             await finalizeFailed("failed_archives/other", "source_missing", "");
             await markRunTouch(Number(row.id), runRowId);
             warn(`archive source missing during extraction: ${rel}`);
@@ -1927,6 +1820,7 @@ async function runEngineBody(): Promise<void> {
           if (postSkip) {
             const category = categoryForSkip(postSkip);
             const parent = dirOfRel(rel);
+            const baseName = baseNameOf(rel);
             const treeRel = parent ? `${parent}/${stem(baseName)}` : stem(baseName);
             setStage("Moving to category");
             await rc.moveToPath(tmp, categoryPath(appSpec, category, treeRel), ref);
@@ -1955,9 +1849,6 @@ async function runEngineBody(): Promise<void> {
         }
       } catch (e) {
         if (e instanceof ArchiveSkipRequested) {
-          if (!reviewParked) {
-            await purgeTmp(engineState.forceStop ? "hard stop" : "skip request");
-          }
           job.skipArchive = false;
           settledInCategory = await settleArchiveIfInCategory(
             row.id,
@@ -1998,7 +1889,6 @@ async function runEngineBody(): Promise<void> {
           `archive #${row.id} ${settledInCategory ? "done" : engineState.forceStop ? "re-queued" : result}: ${rel}`,
         );
         if (engineState.forceStop) {
-          if (!reviewParked) await purgeTmp("hard stop");
           if (!settledInCategory) {
             await setArchiveStatus(row.id, "queued", null, [
               "done",
@@ -2074,12 +1964,6 @@ async function runEngineBody(): Promise<void> {
     await Promise.all(workers);
     engineState.acceptingRetries = false;
 
-    // Best effort: purge only this run's temp dir, which may still hold
-    // extracted data (e.g. an archive was force-stopped mid-flight).
-    setActivity("Cleaning up");
-    await purgeRunTempDir(rc);
-    setActivity("");
-
     // A move accepted after the last per-archive drain (or with no archives
     // at all) would otherwise be lost when this run finalizes.
     await drainDeferredPasswordMoves();
@@ -2135,11 +2019,6 @@ async function runEngineBody(): Promise<void> {
   } catch (e) {
     await abortWithError(errorKind, String(e));
   } finally {
-    // A run that ended early via abortWithError never reaches the normal
-    // cleanup above; a stopped run still needs its temp tree removed.
-    setActivity("Cleaning up");
-    await purgeRunTempDir();
-    setActivity("");
     // Let queued log writes land before the run state resets and (on
     // shutdown) the database closes.
     await logger?.flush();

@@ -110,7 +110,7 @@ test("accept decision moves a row from awaiting to applied", async () => {
     await db.setAwaitingReview(
       id,
       { total: 4, extracted: 4, failed: 0 },
-      ".Rclone-Extractor-tmp/resume/910001/accept",
+      ".Rclone-Extractor-tmp/extrated-data/910001",
       5,
     ),
   ).toBe(true);
@@ -121,7 +121,7 @@ test("accept decision moves a row from awaiting to applied", async () => {
   expect(awaiting?.files_extracted).toBe(4);
   expect(awaiting?.files_failed).toBe(0);
   expect(awaiting?.review_data_path).toBe(
-    ".Rclone-Extractor-tmp/resume/910001/accept",
+    ".Rclone-Extractor-tmp/extrated-data/910001",
   );
 
   expect(await db.requestReviewDecision(id, "accept")).toBe(true);
@@ -167,7 +167,7 @@ test("reject decision survives a reset of an unapplied claim", async () => {
     await db.setAwaitingReview(
       id,
       { total: 10, extracted: 1, failed: 9 },
-      ".Rclone-Extractor-tmp/resume/910002/reject",
+      ".Rclone-Extractor-tmp/extrated-data/910002",
       6,
     ),
   ).toBe(true);
@@ -183,7 +183,7 @@ test("reject decision survives a reset of an unapplied claim", async () => {
     await db.setAwaitingReview(
       freshId,
       { total: 1, extracted: 1, failed: 0 },
-      ".Rclone-Extractor-tmp/resume/910003/fresh",
+      ".Rclone-Extractor-tmp/extrated-data/910003",
       6,
     ),
   ).toBe(true);

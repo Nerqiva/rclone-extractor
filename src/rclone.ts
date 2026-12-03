@@ -14,7 +14,6 @@ import {
   type AppDirSpec,
   type Category,
 } from "./appdir";
-import { type SweepResult, tmp_run_dir_re, resume_dir } from "./tmpdir";
 import {
   RCLONE_CONF,
   RCLONE_CONF_PATH,
@@ -1023,45 +1022,6 @@ export class Rclone {
       .split("\n")
       .map((l) => l.trim().replace(/\/+$/, ""))
       .filter(Boolean);
-  }
-
-  async purgeStaleTemp(
-    tmpRoot: string,
-    keepRunIds: Set<number> = new Set(),
-  ): Promise<SweepResult> {
-    const tops = await this.listTopDirs(tmpRoot);
-    const result: SweepResult = { purged: [], skipped: [], failed: [] };
-    for (const name of tops) {
-      const match = tmp_run_dir_re.exec(name);
-      if (!match) {
-        result.skipped.push(name);
-        continue;
-      }
-      if (keepRunIds.has(Number(match[1]))) {
-        result.skipped.push(name);
-        continue;
-      }
-      const res = await this.purge(`${tmpRoot}/${name}`);
-      if (res.code === 0) result.purged.push(name);
-      else result.failed.push(name);
-    }
-    return result;
-  }
-
-  async purgeStaleResume(tmpRoot: string, keep: Set<number>): Promise<SweepResult> {
-    const root = `${tmpRoot}/${resume_dir}`;
-    const tops = await this.listTopDirs(root);
-    const result: SweepResult = { purged: [], skipped: [], failed: [] };
-    for (const name of tops) {
-      if (!/^\d+$/.test(name) || keep.has(Number(name))) {
-        result.skipped.push(name);
-        continue;
-      }
-      const res = await this.purge(`${root}/${name}`);
-      if (res.code === 0) result.purged.push(name);
-      else result.failed.push(name);
-    }
-    return result;
   }
 
   async moveToCategory(

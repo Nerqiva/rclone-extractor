@@ -20,7 +20,7 @@ import {
 import { esc, toastTriggerHeaders } from "../ui";
 import { normalizeRcloneConf } from "../rcloneconf";
 import { Rclone, configuredRemoteNames, pendingRcloneConfNotice, syncConfWorkingCopy } from "../rclone";
-import { parseTmpDir, tmpRootPath, tmp_dir } from "../tmpdir";
+import { parseTmpDir, tmpRootPath, tmp_dir, extracted_data_dir } from "../tmpdir";
 import { loadTmpDirSettings } from "../tmpsweep";
 import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "../appdir";
 import { requestReviewDecision } from "../db";
@@ -585,7 +585,7 @@ async function resetSequences(tables: string[]): Promise<void> {
   }
 }
 
-/** Purge app-owned numeric temp run dirs. */
+/** Purge retained extraction data during the explicit clear-all action. */
 async function purgeAppTempDirs(): Promise<
   | { ok: true; purged: number; failed: number }
   | { ok: false }
@@ -594,10 +594,9 @@ async function purgeAppTempDirs(): Promise<
   const tmp = await loadTmpDirSettings(appDir ?? undefined);
   if (!tmp.spec) return { ok: false };
   const rc = await Rclone.fromSettings();
-  const res = await rc.purgeStaleTemp(
-    tmpRootPath(tmp.scanRoot, tmp.spec),
-  );
-  return { ok: true, purged: res.purged.length, failed: res.failed.length };
+  const path = `${tmpRootPath(tmp.scanRoot, tmp.spec)}/${extracted_data_dir}`;
+  const res = await rc.purge(path);
+  return { ok: true, purged: res.code === 0 ? 1 : 0, failed: res.code === 0 ? 0 : 1 };
 }
 
 function tempPurgeNote(p: Awaited<ReturnType<typeof purgeAppTempDirs>>): string {
@@ -711,7 +710,7 @@ actions.post("/maintenance/all", async (c) => {
   }
   const purgeNote = await wipeEverything();
   return c.html(
-    `<p class="note">Cleared everything except configuration settings. Queue, history, logs, errors, caches and temp dir.${esc(purgeNote)} Next run starts from #1.</p>`,
+    `<p class="note">Cleared everything except configuration settings. Queue, history, logs, errors, caches and extracted temp data.${esc(purgeNote)} Next run starts from #1.</p>`,
     200,
     toastTriggerHeaders("Cleared everything."),
   );

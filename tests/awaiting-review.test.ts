@@ -315,7 +315,7 @@ test("an idle accept promotes review data from tmp_dir", async () => {
     reviewState: "awaiting_review",
     totals: [2, 2, 0],
   });
-  const dataPath = join(dataDir, "scan", ".Rclone-Extractor-tmp", "resume", String(id), "idle-tmp");
+  const dataPath = join(dataDir, "scan", ".Rclone-Extractor-tmp", "extrated-data", String(id));
   await store.run("UPDATE archives SET review_data_path = ? WHERE id = ?", [dataPath, id]);
   const res = await post(`/awaiting-review/${id}/accept`);
   expect(res.status).toBe(200);
@@ -338,7 +338,7 @@ test("an idle accept records a promote failure instead of reporting success", as
     dataDir,
     "scan",
     ".Rclone-Extractor-tmp",
-    "resume",
+    "extrated-data",
     String(id),
     "promote-fail",
   );

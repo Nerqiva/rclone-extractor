@@ -2,14 +2,8 @@ import { appDirFull, appDirRel, isFullPath, type AppDirSpec } from "./appdir";
 
 export const tmp_dir = ".Rclone-Extractor-tmp";
 
-/** Matches app-owned run directories inside tmp_dir; everything else is left alone. */
-export const tmp_run_dir_re = /^run_(\d+)$/;
-
-/** Directory holding extraction data that survives across runs. */
-export const resume_dir = "resume";
-
-/** How long a failed archive's extracted data is kept for a later retry. */
-export const resume_ttl_ms = 24 * 60 * 60 * 1000;
+/** Directory holding extraction data for archives across runs. */
+export const extracted_data_dir = "extrated-data";
 
 export type TmpDirSpec =
   | { kind: "relative"; value: string } // resolved against the scan root
@@ -84,34 +78,9 @@ export function isTmpDirPath(rel: string, spec: TmpDirSpec | null): boolean {
   return path === tmp || path.startsWith(`${tmp}/`);
 }
 
-/** Directory holding all in-flight extraction data for one run. */
-export function tmpRunDir(tmpRoot: string, runId: number): string {
-  return `${tmpRoot}/run_${runId}`;
-}
-export function tmpArchiveDir(tmpRoot: string, runId: number, archiveId: number): string {
-  return `${tmpRunDir(tmpRoot, runId)}/${archiveId}`;
-}
-export function tmpStemDir(
-  tmpRoot: string,
-  runId: number,
-  archiveId: number,
-  stem: string,
-): string {
-  return `${tmpArchiveDir(tmpRoot, runId, archiveId)}/${stem}`;
-}
-
-/** Directory holding resume data for one archive across runs. */
-export function tmpResumeDir(tmpRoot: string, archiveId: number): string {
-  return `${tmpRoot}/${resume_dir}/${archiveId}`;
-}
-
-/** Extraction destination for one archive, retained after a failed attempt. */
-export function tmpResumeStemDir(
-  tmpRoot: string,
-  archiveId: number,
-  stem: string,
-): string {
-  return `${tmpResumeDir(tmpRoot, archiveId)}/${stem}`;
+/** Directory holding extraction data for one archive across runs. */
+export function tmpExtractedDataDir(tmpRoot: string, archiveId: number): string {
+  return `${tmpRoot}/${extracted_data_dir}/${archiveId}`;
 }
 
 export type SweepResult = {
