@@ -29,6 +29,7 @@ import {
   appDirRel,
   isAppDirPath,
   categoryPath,
+  categoryForRow,
   categoryForSkip,
   movingToCategoryPhase,
   isCategoryMovePhase,
@@ -95,8 +96,9 @@ export interface JobState {
   queueSkipped: boolean;
   parts: string[];
   finishedAt: string;
-  retryCategory?: Category;
-  // Destination category once known (category move, failure, retry); undefined = no pill.
+  // Reverted/otherwise re-queued rows run ahead of ordinary work in this run.
+  priority?: boolean;
+  // Destination category once known (category move, failure); undefined = no pill.
   category?: Category;
 }
 
@@ -107,6 +109,11 @@ export type DeferredPasswordMove = { id: number; direction: PasswordMoveDirectio
 export type PasswordMoveResult =
   | { kind: "moved"; direction: PasswordMoveDirection }
   | { kind: "dropped" }
+  | { kind: "rejected"; message: string; level: "ok" | "err" };
+
+/** Result of moving a failed archive back to its original location. */
+export type RevertResult =
+  | { kind: "reverted" }
   | { kind: "rejected"; message: string; level: "ok" | "err" };
 
 export const engineState = {
@@ -153,6 +160,9 @@ export const engineState = {
   // at the next per-archive boundary, discarded on hard stop or app error.
   // Per-run and in-memory only. Never persisted.
   deferredPasswordMoves: [] as DeferredPasswordMove[],
+  // Reverts accepted while a run is active. Applied at the next per-archive
+  // boundary, discarded on hard stop or app error. Per-run, never persisted.
+  deferredReverts: [] as number[],
   // One entry per queued archive, in queue order. The single source of truth
   // for live per-job progress; the scalar fields above mirror the primary
   // active job for the controls and the stop path.
@@ -161,7 +171,6 @@ export const engineState = {
   concurrency: 1,
   jobSignal: Promise.resolve() as Promise<void>,
   signalJobs: () => {},
-  acceptingRetries: false,
 };
 
 function resetJobSignal(): void {
@@ -171,64 +180,6 @@ function resetJobSignal(): void {
     resetJobSignal();
     resolve();
   };
-}
-
-export type RetryQueueResult = { ok: true; queued: number } | { ok: false; message: string };
-
-export async function queueFailedArchives(ids?: number[]): Promise<RetryQueueResult> {
-  if (ids?.length === 0) return { ok: false, message: "No failed archives to retry." };
-  if (ids) ids = [...new Set(ids)];
-  const rows = ids
-    ? await store.query<{ id: number; path: string; error_kind: string | null; size: number; parts: string }>(
-        `SELECT id, path, error_kind, size, parts FROM archives WHERE status='failed' AND id IN (${ids.map(() => "?").join(",")})`, ids)
-    : await store.query<{ id: number; path: string; error_kind: string | null; size: number; parts: string }>(
-        "SELECT id, path, error_kind, size, parts FROM archives WHERE status='failed' ORDER BY updated_at DESC");
-  if (ids && rows.length !== ids.length) return { ok: false, message: "One or more archives are no longer failed." };
-  if (!rows.length) return { ok: false, message: "No failed archives to retry." };
-  for (const row of rows) {
-    if (!isSafeRel(row.path)) return { ok: false, message: "An archive path is unsafe." };
-  }
-  if (!engineState.running || !engineState.acceptingRetries) {
-    for (const row of rows) {
-      await store.run("UPDATE archives SET status='queued', retry=TRUE, updated_at=? WHERE id=? AND status='failed'", [now(), row.id]);
-    }
-    return { ok: true, queued: rows.length };
-  }
-  const added: JobState[] = [];
-  for (const row of rows) {
-    await store.run("UPDATE archives SET status='queued', retry=TRUE, updated_at=? WHERE id=? AND status='failed'", [now(), row.id]);
-    if (engineState.running && engineState.stage === "extracting") {
-      const current = engineState.jobs.get(Number(row.id));
-      if (current?.status === "active") continue;
-      const job: JobState = {
-        id: Number(row.id), rel: row.path, order: -Date.now(), status: "queued", phase: "", command: "", stats: null,
-        attempt: 0, cooldownUntil: 0, skipArchive: false, queueSkipped: false, parts: parseArchiveParts(row.parts), finishedAt: "",
-        retryCategory: row.error_kind === "corrupted" || row.error_kind === "review_rejected" ? "failed_archives/corrupted_archives" : "failed_archives/other",
-        category: row.error_kind === "corrupted" || row.error_kind === "review_rejected" ? "failed_archives/corrupted_archives" : "failed_archives/other",
-      };
-      added.push(job);
-    }
-  }
-  if (added.length) {
-    const queuedIds = new Set(
-      [...engineState.jobs.values()]
-        .filter((job) => job.status === "queued")
-        .map((job) => job.id),
-    );
-    let delta = 0;
-    const queued = [...engineState.jobs.values()].filter((job) => job.status === "queued" && !job.retryCategory);
-    for (const job of queued) engineState.jobs.delete(job.id);
-    for (const job of added) {
-      engineState.jobs.set(job.id, job);
-      if (!queuedIds.has(job.id)) delta++;
-    }
-    queued.sort((a, b) => a.order - b.order);
-    for (const job of queued) engineState.jobs.set(job.id, job);
-    engineState.total += delta;
-    await store.run("UPDATE runs SET total=total+? WHERE id=?", [delta, engineState.runId]);
-    engineState.signalJobs();
-  }
-  return { ok: true, queued: rows.length };
 }
 
 /**
@@ -395,6 +346,140 @@ export async function drainDeferredPasswordMoves(): Promise<void> {
   }
 }
 
+/**
+ * Move a failed archive (and its parts) back to its original location under
+ * scan_root. Validation runs at call time so a deferred revert sees current
+ * state. No app wording goes to the archive's raw log; rejections are
+ * reported to callers, which log them to run errors. Nothing is dropped.
+ */
+export async function performRevert(id: number): Promise<RevertResult> {
+  const rejected = (message: string, level: "ok" | "err" = "err"): RevertResult =>
+    ({ kind: "rejected", message, level });
+  if (!Number.isInteger(id) || id <= 0) return rejected("Not found.");
+  const row = await store.get1<{
+    path: string;
+    status: string;
+    error_kind: string | null;
+    parts: string;
+    review_state: string | null;
+    review_decision: string | null;
+  }>(
+    "SELECT path, status, error_kind, parts, review_state, review_decision FROM archives WHERE id = ?",
+    [id],
+  );
+  if (!row) return rejected("Not found.");
+  if (row.status !== "failed") return rejected("Archive is not in failed archives.");
+  // Any failed kind is eligible, but only if it actually sits in failed_archives.
+  const category = categoryForRow({
+    status: row.status,
+    error_kind: row.error_kind,
+    review_state: row.review_state ?? null,
+    review_decision: row.review_decision ?? null,
+  });
+  if (category !== "failed_archives/corrupted_archives" && category !== "failed_archives/other") {
+    return rejected("Archive is not in failed archives.");
+  }
+  const rel = String(row.path);
+  const rels = [rel, ...parseArchiveParts(row.parts)];
+  if (rels.some((r) => !isSafeRel(r))) {
+    return rejected("Stored path is unsafe; refusing to move it.");
+  }
+  if (isArchiveDownloading(id)) {
+    return rejected("A download of this archive is in progress; wait for it to finish.");
+  }
+  const appSpec = parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "");
+  if (!appSpec) return rejected("rclone_extractor_app_dir is invalid.");
+  let rc: Rclone;
+  try {
+    rc = await Rclone.fromSettings();
+  } catch {
+    return rejected("Could not read rclone configuration.");
+  }
+  const scanRoot = rc.root;
+  const ref = { scope: "archive" as const, refId: id, kind: "extract" as const };
+  const pairs = rels.map((r) => ({
+    src: categoryPath(appSpec, category, r),
+    dest: `${scanRoot}/${r}`,
+  }));
+  // Source must be in failed_archives for every part.
+  for (const p of pairs) {
+    if ((await rc.existsFullPath(p.src)) !== true) {
+      return rejected(`Failed-archive source is missing: ${p.src}.`);
+    }
+  }
+  // REJECT if the original location is occupied; never overwrite.
+  for (const p of pairs) {
+    if ((await rc.existsFullPath(p.dest)) !== false) {
+      return rejected(`A file now exists at ${p.dest}. Remove it before reverting.`);
+    }
+  }
+  const moved: typeof pairs = [];
+  for (const p of pairs) {
+    const res = await rc.moveToPath(p.src, p.dest, ref);
+    if (res.code !== 0) {
+      const detail =
+        (res.tail || []).slice(-1)[0] ?? res.stderr.trim().split("\n").pop() ?? "unknown error";
+      // A set is one archive: never leave only some of its parts moved.
+      const rollback = [...moved].reverse();
+      let rollbackFailed = false;
+      for (const done of rollback) {
+        const back = await rc.moveToPath(done.dest, done.src, ref);
+        if (back.code !== 0) rollbackFailed = true;
+      }
+      return rejected(
+        `Revert failed (exit ${res.code}) for ${p.dest}: ${detail}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`,
+      );
+    }
+    moved.push(p);
+  }
+  await setArchiveStatus(id, "queued", null);
+  await store.run("UPDATE archives SET retry=TRUE WHERE id=?", [id]);
+  return { kind: "reverted" };
+}
+
+/** Queue a revert while a run is active. At most one pending revert per archive. */
+export function queueRevert(id: number): boolean {
+  if (engineState.deferredReverts.includes(id)) return false;
+  engineState.deferredReverts.push(id);
+  return true;
+}
+
+/** Drop every pending revert and leave a short note in the run log. */
+function discardDeferredReverts(reason: string): number {
+  const n = engineState.deferredReverts.length;
+  if (n === 0) return 0;
+  engineState.deferredReverts = [];
+  void insertLogLines(
+    { scope: "run", refId: engineState.runId, kind: "main" },
+    [`discarded ${n} queued revert(s) (${reason})`],
+  ).catch(() => {});
+  return n;
+}
+
+/** Apply all pending reverts. Safe to call at every archive boundary. */
+export async function drainDeferredReverts(): Promise<void> {
+  if (engineState.forceStop) return; // a hard stop discards the queue instead
+  const pending = engineState.deferredReverts;
+  if (pending.length === 0) return;
+  engineState.deferredReverts = [];
+  for (const id of pending) {
+    try {
+      const result = await performRevert(id);
+      if (result.kind === "rejected") {
+        await insertLogLines(
+          { scope: "run", refId: engineState.runId, kind: "errors" },
+          [`queued revert id=${id} rejected: ${result.message}`],
+        ).catch(() => {});
+      }
+    } catch (e) {
+      await insertLogLines(
+        { scope: "run", refId: engineState.runId, kind: "errors" },
+        [`queued revert id=${id} failed: ${String(e)}`],
+      ).catch(() => {});
+    }
+  }
+}
+
 function requestCancel(): void {
   engineState.stopRequested = true;
   void setSetting("cancel", "1").catch((e) =>
@@ -414,6 +499,7 @@ export function forceStopEngine(): void {
   requestCancel();
   engineState.forceStop = true;
   discardDeferredPasswordMoves("hard stop");
+  discardDeferredReverts("hard stop");
   killActiveProcs();
 }
 
@@ -488,9 +574,8 @@ async function moveRelsToCategory(
   rels: string[],
   ref: RcloneRef,
   onStats?: (stats: ExtractStats) => void,
-  sourceRoot?: string,
 ): Promise<CategoryMove> {
-  const sources = rels.map((rel) => `${sourceRoot ?? rc.root}/${rel}`);
+  const sources = rels.map((rel) => `${rc.root}/${rel}`);
   for (let i = 0; i < rels.length; i++) {
     const rel = rels[i];
     if (!isSafeRel(rel)) {
@@ -512,26 +597,7 @@ async function moveRelsToCategory(
       };
     }
   }
-  let moved: Outcome;
-  if (sourceRoot) {
-    moved = { code: 0, tail: [], stderr: "", command: "" };
-    for (let i = 0; i < rels.length; i++) {
-      const dest = categoryPath(spec, category, rels[i]);
-      const part = await rc.moveToPath(sources[i], dest, ref);
-      moved.tail.push(...part.tail);
-      moved.stderr += part.stderr;
-      moved.command += `${moved.command ? "\n" : ""}${part.command}`;
-      if (part.code !== 0) {
-        moved.code = part.code;
-        for (let j = i - 1; j >= 0; j--) {
-          await rc.moveToPath(categoryPath(spec, category, rels[j]), sources[j], ref);
-        }
-        break;
-      }
-    }
-  } else {
-    moved = await rc.moveToCategory(rels, spec, category, ref, onStats);
-  }
+  const moved = await rc.moveToCategory(rels, spec, category, ref, onStats);
   return { ...moved, sourceMissing: moved.code === 3 || moved.code === 4 };
 }
 
@@ -1038,9 +1104,9 @@ async function runEngineBody(): Promise<void> {
   engineState.interruptReason = "";
   engineState.archiveInFlight = false;
   engineState.deferredPasswordMoves = [];
+  engineState.deferredReverts = [];
   engineState.currentScanRoot = "";
   engineState.jobs = new Map();
-  engineState.acceptingRetries = false;
   resetJobSignal();
   engineState.activeIds = new Set();
   engineState.concurrency = 1;
@@ -1092,6 +1158,7 @@ async function runEngineBody(): Promise<void> {
   // they never masquerade as a finish or a host kill.
   const abortWithError = async (code: string, msg: string) => {
     discardDeferredPasswordMoves(code);
+    discardDeferredReverts(code);
     errorKind = code;
     engineState.errorKind = code;
     engineState.stage = "error";
@@ -1312,8 +1379,8 @@ async function runEngineBody(): Promise<void> {
     const sortBy = (cfg["sort_by"] ?? "path") === "size" ? "size" : "path";
     const sortDesc = (cfg["sort_dir"] ?? "asc") === "desc";
     const items = await listingItems(listing.id);
-    const retryRows = await store.query<{ id: number | string; path: string; error_kind: string | null; size: number | string; parts: string }>(
-      "SELECT id, path, error_kind, size, parts FROM archives WHERE retry=TRUE AND status IN ('queued','failed') ORDER BY updated_at DESC",
+    const retryRows = await store.query<{ id: number | string; path: string; size: number | string; parts: string }>(
+      "SELECT id, path, size, parts FROM archives WHERE retry=TRUE AND status IN ('queued','failed') ORDER BY updated_at DESC",
     );
     const retryPaths = new Set(retryRows.map((row) => row.path));
 
@@ -1341,10 +1408,10 @@ async function runEngineBody(): Promise<void> {
         const primary = sortBy === "size" ? a.size - b.size || byPath : byPath;
         return sortDesc ? -primary : primary;
       });
-    const rows: (QueuedRow & { retryCategory?: Category })[] = await queueArchives(items, candidates.slice(0, queueMax));
-    const retryJobs: (QueuedRow & { retryCategory: Category })[] = retryRows.filter((row) => isSafeRel(row.path)).map((row) => ({
-      id: Number(row.id), path: row.path, size: Number(row.size), parts: row.parts,
-      retryCategory: row.error_kind === "corrupted" || row.error_kind === "review_rejected" ? "failed_archives/corrupted_archives" as const : "failed_archives/other" as const,
+    const rows: QueuedRow[] = await queueArchives(items, candidates.slice(0, queueMax));
+    // Re-queued rows are re-scanned from their original location, ahead of ordinary work.
+    const retryJobs: (QueuedRow & { priority: true })[] = retryRows.filter((row) => isSafeRel(row.path)).map((row) => ({
+      id: Number(row.id), path: row.path, size: Number(row.size), parts: row.parts, priority: true,
     }));
     for (const retry of retryJobs) {
       const current = await store.get1<{ status: string }>("SELECT status FROM archives WHERE id=?", [retry.id]);
@@ -1361,7 +1428,6 @@ async function runEngineBody(): Promise<void> {
     logger.info(`queue size ${uniqueRows.length}`);
 
     engineState.stage = "extracting";
-    engineState.acceptingRetries = true;
     setActivity("");
 
     // Per-worker runners. Each points at this run's private conf snapshot;
@@ -1394,14 +1460,13 @@ async function runEngineBody(): Promise<void> {
         queueSkipped: false,
         parts: parseArchiveParts(row.parts),
         finishedAt: "",
-        ...(row.retryCategory ? { retryCategory: row.retryCategory } : {}),
-        ...(row.retryCategory ? { category: row.retryCategory } : {}),
+        ...("priority" in row && row.priority ? { priority: true } : {}),
       });
     });
 
     const claimNext = (): JobState | undefined => {
       const queued = [...engineState.jobs.values()].filter((job) => job.status === "queued" && !job.queueSkipped);
-      queued.sort((a, b) => Number(Boolean(b.retryCategory)) - Number(Boolean(a.retryCategory)) || a.order - b.order);
+      queued.sort((a, b) => Number(Boolean(b.priority)) - Number(Boolean(a.priority)) || a.order - b.order);
       for (const job of queued) {
         // Claim atomically: the worker awaits a DB read right after this, so
         // the status must change now or another worker takes the same job.
@@ -1431,6 +1496,12 @@ async function runEngineBody(): Promise<void> {
     const drainOnce = (): Promise<void> => {
       drainChain = drainChain.then(() => drainDeferredPasswordMoves()).catch(() => {});
       return drainChain;
+    };
+    // Same single-flight guarantee for deferred reverts.
+    let revertDrainChain: Promise<void> = Promise.resolve();
+    const drainRevertOnce = (): Promise<void> => {
+      revertDrainChain = revertDrainChain.then(() => drainDeferredReverts()).catch(() => {});
+      return revertDrainChain;
     };
 
     const processArchive = async (
@@ -1464,9 +1535,7 @@ async function runEngineBody(): Promise<void> {
         await recordOutcome(job, "failed");
         return;
       }
-      const archiveSource = job.retryCategory
-        ? categoryPath(appSpec, job.retryCategory, rel)
-        : `${rc.root}/${rel}`;
+      const archiveSource = `${rc.root}/${rel}`;
       job.phase = "";
       job.stats = null;
       engineState.activeIds.add(job.id);
@@ -1535,7 +1604,6 @@ async function runEngineBody(): Promise<void> {
               [rel, ...job.parts],
               ref,
               statsTracker(runRowId, job),
-              job.retryCategory ? `${appSpec.value}/${job.retryCategory}` : undefined,
             ),
           {
             label: `${label} ${[rel, ...job.parts].join(", ")} to ${category}`,
@@ -1566,7 +1634,6 @@ async function runEngineBody(): Promise<void> {
           result = "failed";
         } else {
           await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
-          job.retryCategory = undefined;
           await setArchiveStatus(row.id, "auto_skipped", reason);
           warn(`skipped (${reason}): ${rel} [${detail}]`);
           result = "skipped";
@@ -1577,30 +1644,25 @@ async function runEngineBody(): Promise<void> {
         errorKind: string,
         detail: string,
       ) => {
-        const alreadyInCategory = job.retryCategory === category;
-        const moved = alreadyInCategory
-          ? { code: 0, tail: [], stderr: "", command: "", sourceMissing: false }
-          : await withRetries(
-              job,
-              policy,
-              () => moveRelsToCategory(
-                rc,
-                appSpec,
-                category,
-                [rel, ...job.parts],
-                ref,
-                statsTracker(runRowId, job),
-                job.retryCategory ? `${appSpec.value}/${job.retryCategory}` : undefined,
-              ),
-              {
-                label: `move ${rel} to ${category}`,
-                log: (line) => logger.info(line),
-                retryable: (outcome) => !outcome.sourceMissing,
-              },
-            );
+        const moved = await withRetries(
+          job,
+          policy,
+          () => moveRelsToCategory(
+            rc,
+            appSpec,
+            category,
+            [rel, ...job.parts],
+            ref,
+            statsTracker(runRowId, job),
+          ),
+          {
+            label: `move ${rel} to ${category}`,
+            log: (line) => logger.info(line),
+            retryable: (outcome) => !outcome.sourceMissing,
+          },
+        );
         await markRunTouch(Number(row.id), runRowId);
         await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
-        job.retryCategory = undefined;
         const kind = moved.sourceMissing ? "source_missing" : errorKind;
         job.category = kind === "source_missing" ? undefined : category;
         await setArchiveStatus(row.id, "failed", kind);
@@ -1632,7 +1694,6 @@ async function runEngineBody(): Promise<void> {
         } else {
           await purgeTmp("promoted");
           await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
-          job.retryCategory = undefined;
           await setArchiveStatus(row.id, "done", null);
           logger.info(`done: ${rel}`);
           result = "done";
@@ -1657,7 +1718,6 @@ async function runEngineBody(): Promise<void> {
         );
         if (placed) {
           await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
-          job.retryCategory = undefined;
           job.category = undefined;
           await setArchiveStatus(row.id, "awaiting_review", null);
           await markRunTouch(Number(row.id), runRowId);
@@ -1669,19 +1729,6 @@ async function runEngineBody(): Promise<void> {
       };
 
       try {
-        if (job.retryCategory) {
-          const source = categoryPath(appSpec, job.retryCategory, rel);
-          if ((await rc.existsFullPath(source)) !== true) {
-            await finalizeFailed("failed_archives/other", "source_missing", `failed archive source is missing: ${rel}`);
-            return;
-          }
-          for (const part of job.parts) {
-            if ((await rc.existsFullPath(categoryPath(appSpec, job.retryCategory, part))) !== true) {
-              await finalizeFailed("failed_archives/other", "source_missing", `failed archive part is missing: ${part}`);
-              return;
-            }
-          }
-        }
         setStage("Extracting");
         const runPartialInspection = async () => {
           if (extractionDone || partialVerdict || job.skipArchive) return;
@@ -1968,15 +2015,16 @@ async function runEngineBody(): Promise<void> {
           rc.setProcOwner(null);
           refreshPrimaryMirror();
           await drainOnce();
+          await drainRevertOnce();
         }
       }
     });
     await Promise.all(workers);
-    engineState.acceptingRetries = false;
 
     // A move accepted after the last per-archive drain (or with no archives
     // at all) would otherwise be lost when this run finalizes.
     await drainDeferredPasswordMoves();
+    await drainDeferredReverts();
 
     // A stop requested while the last archive was being processed never gets
     // another loop iteration to notice it, so decide here. A user-stopped run
@@ -2040,7 +2088,6 @@ async function runEngineBody(): Promise<void> {
     }
     engineState.running = false;
     engineState.starting = false;
-    engineState.acceptingRetries = false;
     engineState.currentCommand = "";
     engineState.activity = "";
     engineState.stopRequested = false;
