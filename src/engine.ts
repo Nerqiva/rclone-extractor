@@ -356,17 +356,22 @@ export async function performRevert(id: number): Promise<RevertResult> {
   const rejected = (message: string, level: "ok" | "err" = "err"): RevertResult =>
     ({ kind: "rejected", message, level });
   if (!Number.isInteger(id) || id <= 0) return rejected("Not found.");
-  const row = await store.get1<{
+  let row: {
     path: string;
     status: string;
     error_kind: string | null;
     parts: string;
     review_state: string | null;
     review_decision: string | null;
-  }>(
-    "SELECT path, status, error_kind, parts, review_state, review_decision FROM archives WHERE id = ?",
-    [id],
-  );
+  } | null;
+  try {
+    row = await store.get1(
+      "SELECT path, status, error_kind, parts, review_state, review_decision FROM archives WHERE id = ?",
+      [id],
+    );
+  } catch {
+    return rejected("Could not read the archive.");
+  }
   if (!row) return rejected("Not found.");
   if (row.status !== "failed") return rejected("Archive is not in failed archives.");
   // Any failed kind is eligible, but only if it actually sits in failed_archives.
@@ -387,7 +392,13 @@ export async function performRevert(id: number): Promise<RevertResult> {
   if (isArchiveDownloading(id)) {
     return rejected("A download of this archive is in progress; wait for it to finish.");
   }
-  const appSpec = parseAppDir((await getSetting(app_dir_setting_key, "")) ?? "");
+  let appRaw = "";
+  try {
+    appRaw = (await getSetting(app_dir_setting_key, "")) ?? "";
+  } catch {
+    return rejected("Could not read configuration.");
+  }
+  const appSpec = parseAppDir(appRaw);
   if (!appSpec) return rejected("rclone_extractor_app_dir is invalid.");
   let rc: Rclone;
   try {
