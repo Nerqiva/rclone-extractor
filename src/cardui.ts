@@ -17,6 +17,11 @@ export function partsBadge(count: number): string {
   return count > 1 ? pill(`${count} parts`) : "";
 }
 
+/** Pill with the raw destination category name; renders nothing when no category. */
+export function categoryPill(category: string | null | undefined): string {
+  return category ? pill(category) : "";
+}
+
 export function capNotice(count: number, cap: number, label: string): string {
   return count >= cap
     ? `<p class="note cap-notice">Showing the first ${cap} ${esc(label)}. Additional rows are not listed.</p>`

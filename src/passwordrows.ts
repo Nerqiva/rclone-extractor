@@ -1,6 +1,6 @@
 import { store } from "./db";
 import { esc } from "./ui";
-import { capNotice, emptyState, logActions, pill, stageBadge } from "./cardui";
+import { capNotice, categoryPill, emptyState, logActions, pill, stageBadge } from "./cardui";
 import { formatBytes } from "./format";
 import { baseNameOf } from "./domain";
 import { relativeTime } from "./errorrows";
@@ -50,13 +50,14 @@ export function renderPasswordList(rows: PasswordRow[]): string {
       const pillMarkup = pending
         ? pill("pending", "warn")
         : inCategory
-          ? pill("in category")
+          ? pill("in protected_archives")
           : pill("password", "warn");
+      const categoryMarkup = inCategory ? "" : categoryPill("protected_archives");
       const idAttr = encodeURIComponent(String(id));
       const disabled = pending ? " disabled" : "";
       const action = inCategory
         ? `<button class="btn small"${disabled} aria-label="Restore ${esc(name)}" hx-post="/archives/${idAttr}/restore" hx-target="#pw-list" hx-swap="outerHTML">Restore</button>`
-        : `<button class="btn small danger"${disabled} aria-label="Delete ${esc(name)} (move to category)" hx-post="/archives/${idAttr}/delete" hx-target="#pw-list" hx-swap="outerHTML" data-confirm="Move this archive to its category?|Delete">Delete</button>`;
+        : `<button class="btn small danger"${disabled} aria-label="Delete ${esc(name)} (move to protected_archives)" hx-post="/archives/${idAttr}/delete" hx-target="#pw-list" hx-swap="outerHTML" data-confirm="Move this archive to protected_archives?|Delete">Delete</button>`;
       const actions = logActions({
         id: idAttr,
         name,
@@ -73,7 +74,7 @@ export function renderPasswordList(rows: PasswordRow[]): string {
           <span class="error-name" title="${esc(r.path)}">${esc(name)}</span>
           <span class="queue-id">Queue ID #${id}</span>
           ${r.stage ? stageBadge(r.stage) : ""}
-          ${pillMarkup}
+          ${pillMarkup}${categoryMarkup}
         </div>
         <div class="error-path muted">${esc(r.path)}</div>
         <div class="error-card-foot">

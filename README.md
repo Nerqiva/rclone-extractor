@@ -585,8 +585,8 @@ TAR; there is no toggle.
   is queued and extracted (`name.part1.rar` / `part01.rar`, `name.rar` for old
   `.r00…` sets, or `name.7z.001`). Volumes 2..N are listed and attached to that
   first volume, never queued on their own. The job card and archive log row
-  show a small `N parts` marker, and **every part is moved to its category
-  together** after a successful extraction. Recovery also waits for all parts
+  show a small `N parts` marker, and **every part is moved to the destination
+  category together** after a successful extraction. Recovery also waits for all parts
   to be in the category before finalizing an interrupted archive. The stem
   used for temp extraction names strips the multivolume marker.
 - **RAR5** is supported as part of the RAR format. No separate toggle.
@@ -700,7 +700,10 @@ for that decision.
   `error_kind = review_rejected`. Both actions answer HTTP 200. Each review is
   recorded in history.
 - Successful archives move to `complete_extraction`. The phase label for these
-  moves is **Moving to category**.
+  moves names the destination: **Moving to `<category>`** (e.g. `Moving to
+  complete_extraction`, `Moving to protected_archives`,
+  `Moving to failed_archives/other`). Every archive card also shows a pill
+  with the raw destination category name.
 
 `GET /awaiting-review` lists the pending decisions. The POST routes
 `/awaiting-review/:id/accept` and `/awaiting-review/:id/reject` apply one
@@ -882,9 +885,9 @@ instead of showing the newest one.
   in flight the other **Download** buttons are greyed out and a second request
   is refused with a 409. Skip and stop no longer kill an in-flight download.
   The same file can't be deleted (or restored) while it is streaming. A
-  deleted archive shows up on the same tab with an **in category** pill and a
-  **Restore** button that moves it back into the queue (clearing the error
-  kind). Restore assumes the file is still in `protected_archives`; if it was
+  deleted archive shows up on the same tab with an **in protected_archives**
+  pill and a **Restore** button that moves it back into the queue (clearing
+  the error kind). Restore assumes the file is still in `protected_archives`; if it was
   removed from there (by hand, say), the stale entry is dropped instead of failing
   forever. Delete/Restore can be requested while a task is running: the move
   is queued in memory, shown as **pending**, and executed when the current

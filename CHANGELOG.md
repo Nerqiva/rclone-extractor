@@ -12,6 +12,23 @@ to `main`.
 ## [Unreleased]
 
 ### Added
+- **Category name on every archive card.** The category-move phase now
+  names the destination: **Moving to `<category>`**, e.g. `Moving to
+  complete_extraction`, `Moving to protected_archives`,
+  `Moving to failed_archives/other`, and category-move failure reads
+  **Moving to `<category>` failed**. A small pill shows the raw destination
+  category name on job cards, archive-log cards, failed-archive cards,
+  skipped cards, and password-protected cards; nothing is shown when no
+  category applies. The password page uses `protected_archives` wording
+  (`in protected_archives`, `Move this archive to protected_archives?`,
+  `Moved to protected_archives.`, `(move to protected_archives)`,
+  queued-move notice). `categoryForRow` moves to `src/appdir.ts` with kind
+  checks before a blanket `deleted` status, `source_missing` -> no category,
+  `awaiting_review` -> no category unless review applied+accept ->
+  `partial_extraction`. New `movingToCategoryPhase`, `isCategoryMovePhase`,
+  `categoryPill`. In-memory `JobState.category` (no DB change) carries the
+  known destination. Skippability is unchanged: only category moves block
+  Skip; `Moving to destination` stays separate and skippable.
 - **Archive types filter.** The Configuration page has a new **Archive types**
   setting in Selection: one checkbox per supported archive type, everything
   selected by default, one or more may be chosen, and at least one is required.
@@ -160,7 +177,7 @@ to `main`.
 - **`auto_skip_known` off now takes effect when a listing is generated.** A
   reappearing torrent or website dump is queued again on the next listing or
   regeneration instead of being permanently auto-skipped.
-- **Processed archives are sorted into categories under `rclone_extractor_app_dir`.** The `trash_dir` setting and its run column are renamed, with no default. A local app dir must start with `/` and a remote one must be `name:path`; relative values are rejected. Runs abort with `app_dir_not_configured` until it is set. Successful archives go to `complete_extraction`, accepted partial extractions to `partial_extraction`, and failures to `failed_archives/corrupted_archives` or `failed_archives/other`. Skipped archives move into `protected_archives`, `website_dumps`, `torrent_dumps`, `tiny_files` or `failed_archives/other` by reason, and a missing source records `source_missing` without a move. Every destination keeps the path relative to `scan_root`, and the whole app dir is excluded from scanning when it sits inside `scan_root`. Extractions with at least 95% extracted and at most 5% failed go to `awaiting_review` without blocking the worker. `GET /awaiting-review` lists them; `POST /awaiting-review/:id/accept` and `/reject` apply a decision without re-extraction and record it in history, with pending decisions applied before new work. The move phase is labelled **Moving to category**.
+- **Processed archives are sorted into categories under `rclone_extractor_app_dir`.** The `trash_dir` setting and its run column are renamed, with no default. A local app dir must start with `/` and a remote one must be `name:path`; relative values are rejected. Runs abort with `app_dir_not_configured` until it is set. Successful archives go to `complete_extraction`, accepted partial extractions to `partial_extraction`, and failures to `failed_archives/corrupted_archives` or `failed_archives/other`. Skipped archives move into `protected_archives`, `website_dumps`, `torrent_dumps`, `tiny_files` or `failed_archives/other` by reason, and a missing source records `source_missing` without a move. Every destination keeps the path relative to `scan_root`, and the whole app dir is excluded from scanning when it sits inside `scan_root`. Extractions with at least 95% extracted and at most 5% failed go to `awaiting_review` without blocking the worker. `GET /awaiting-review` lists them; `POST /awaiting-review/:id/accept` and `/reject` apply a decision without re-extraction and record it in history, with pending decisions applied before new work. The move phase is labelled **Moving to `<category>`**.
 - **RcloneX documentation matches upstream.** The archive buffer help now
   explains ranged reads, the cost of `0`, and the 7-Zip 26.06 dictionary
   guidance of 64 MiB, 128 MiB and 512 MiB. The fork section explains what

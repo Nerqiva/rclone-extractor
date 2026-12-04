@@ -102,3 +102,63 @@ export const skip_category: Record<SkipCategoryReason, Category> = {
 export function categoryForSkip(reason: SkipCategoryReason): Category {
   return skip_category[reason];
 }
+
+/** Phase label shown while an archive's parts are moved into `category`. */
+export function movingToCategoryPhase(category: Category): string {
+  return `Moving to ${category}`;
+}
+
+const MOVING_TO_PREFIX = "Moving to ";
+
+/** True while the phase is a category move ("Moving to <category>"), not any other move. */
+export function isCategoryMovePhase(phase: string | undefined | null): boolean {
+  if (!phase || !phase.startsWith(MOVING_TO_PREFIX)) return false;
+  return isCategory(phase.slice(MOVING_TO_PREFIX.length));
+}
+
+/** Kinds recorded on skipped archives that map to a skip category. */
+export const skip_error_kinds = new Set([
+  "torrent",
+  "website",
+  "tiny",
+  "empty",
+  "password",
+]);
+
+function isSkipCategoryReason(kind: string): kind is SkipCategoryReason {
+  return Object.prototype.hasOwnProperty.call(skip_category, kind);
+}
+
+/** Inputs to `categoryForRow`; review fields are optional. */
+export type CategoryForRow = {
+  status: string;
+  error_kind: string | null;
+  review_state?: string | null;
+  review_decision?: string | null;
+};
+
+/**
+ * Destination category for an archive row, or null when no category applies.
+ * Kind checks win over a blanket `deleted` status; `awaiting_review` maps to
+ * null unless a review was applied with accept.
+ */
+export function categoryForRow(row: CategoryForRow): Category | null {
+  const kind = String(row.error_kind ?? "");
+  if (kind === "source_missing") return null;
+  if (row.review_state === "applied" && row.review_decision === "accept") {
+    return "partial_extraction";
+  }
+  if (row.status === "awaiting_review") return null;
+  if (skip_error_kinds.has(kind)) {
+    return isSkipCategoryReason(kind) ? categoryForSkip(kind) : null;
+  }
+  if (row.status === "auto_skipped") return null;
+  if (row.status === "failed") {
+    return kind === "corrupted" || kind === "review_rejected"
+      ? "failed_archives/corrupted_archives"
+      : "failed_archives/other";
+  }
+  if (row.status === "done") return "complete_extraction";
+  if (row.status === "deleted") return "protected_archives";
+  return null;
+}

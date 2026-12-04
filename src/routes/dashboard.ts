@@ -3,6 +3,7 @@ import { engineState } from "../engine";
 import { store, getSetting } from "../db";
 import { esc, toastTriggerHeaders, fmtDisplayTime, info } from "../ui";
 import {
+  categoryPill,
   emptyState,
   indeterminateBar,
   logToggleButton,
@@ -12,6 +13,7 @@ import {
   retryBadge,
   statusBadge,
 } from "../cardui";
+import { isCategoryMovePhase, type Category } from "../appdir";
 import { formatBytes, formatRate, formatDuration } from "../format";
 import { baseNameOf, stageLabel, stateClass, jobStatusClass, jobPillClass } from "../domain";
 import type { ExtractStats } from "../rclone";
@@ -34,6 +36,7 @@ interface JobView {
   parts: number;
   finishedAt: string;
   skipping: boolean;
+  category?: Category;
 }
 
 interface Snapshot {
@@ -76,6 +79,7 @@ function jobViews(): JobView[] {
       parts: job.parts.length + 1,
       finishedAt: job.finishedAt,
       skipping: job.skipArchive,
+      category: job.category,
     });
   }
   const active = jobs
@@ -256,7 +260,7 @@ function jobCards(jobs: JobView[]): string {
   const renderCard = (job: JobView, withSkip: boolean): string => {
     const label = job.phase || stageLabel(job.status);
     const skip =
-      withSkip && job.status === "active" && job.phase !== "Moving to category"
+      withSkip && job.status === "active" && !isCategoryMovePhase(job.phase)
         ? job.skipping
           ? `<button class="btn small ghost is-loading" type="button" disabled aria-busy="true" aria-label="Skipping ${esc(job.name)}"><span class="spinner" aria-hidden="true"></span>Skipping…</button>`
           : `<button class="btn small ghost" aria-label="Skip ${esc(job.name)}" hx-post="/run/skip" hx-vals='{"target":"archive","id":"${job.id}"}' hx-target="#dashboard-panel" hx-swap="morphdom" hx-sync="closest #dashboard-panel:replace">Skip archive</button>`
@@ -266,6 +270,7 @@ function jobCards(jobs: JobView[]): string {
       <div class="job-card-head">
         ${statusBadge(label, jobStatusClass(job.status))}
         ${pill(job.status, jobPillClass(job.status))}
+        ${categoryPill(job.category)}
         ${partsBadge(job.parts)}
         <span class="queue-id">Queue ID #${job.id}</span>
         ${retryBadge(job.attempt, job.cooldownUntil, true)}

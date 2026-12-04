@@ -20,9 +20,11 @@ import {
   app_dir_setting_key,
   parseAppDir,
   categoryPath,
-  categoryForSkip,
-  type Category,
+  categoryForRow,
 } from "../appdir";
+
+// categoryForRow now lives in src/appdir; re-export for existing callers.
+export { categoryForRow };
 import {
   tryRegisterDownload,
   activeDownloadCount,
@@ -42,40 +44,6 @@ async function latestRunId(): Promise<number> {
 
 function kindOf(value: string | undefined): "main" | "errors" {
   return value === "errors" ? "errors" : "main";
-}
-
-const skip_error_kinds = new Set([
-  "torrent",
-  "website",
-  "tiny",
-  "empty",
-  "password",
-]);
-
-type archive_download_row = {
-  status: string;
-  error_kind: string | null;
-  review_state: string;
-  review_decision: string | null;
-};
-
-function categoryForRow(row: archive_download_row): Category | null {
-  if (row.error_kind === "source_missing") return null;
-  if (row.review_state === "applied" && row.review_decision === "accept") {
-    return "partial_extraction";
-  }
-  if (row.status === "deleted") return "protected_archives";
-  const kind = String(row.error_kind ?? "");
-  if (row.status === "auto_skipped" || skip_error_kinds.has(kind)) {
-    return categoryForSkip(kind as Parameters<typeof categoryForSkip>[0]);
-  }
-  if (row.status === "failed") {
-    return kind === "corrupted" || kind === "review_rejected"
-      ? "failed_archives/corrupted_archives"
-      : "failed_archives/other";
-  }
-  if (row.status === "done") return "complete_extraction";
-  return null;
 }
 
 function noStore(c: { header: (name: string, value: string) => void }): void {

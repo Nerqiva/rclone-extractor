@@ -30,6 +30,8 @@ import {
   isAppDirPath,
   categoryPath,
   categoryForSkip,
+  movingToCategoryPhase,
+  isCategoryMovePhase,
   type AppDirSpec,
   type Category,
   type SkipCategoryReason,
@@ -94,6 +96,8 @@ export interface JobState {
   parts: string[];
   finishedAt: string;
   retryCategory?: Category;
+  // Destination category once known (category move, failure, retry); undefined = no pill.
+  category?: Category;
 }
 
 /** A password-archive move accepted while a run is active. */
@@ -200,6 +204,7 @@ export async function queueFailedArchives(ids?: number[]): Promise<RetryQueueRes
         id: Number(row.id), rel: row.path, order: -Date.now(), status: "queued", phase: "", command: "", stats: null,
         attempt: 0, cooldownUntil: 0, skipArchive: false, queueSkipped: false, parts: parseArchiveParts(row.parts), finishedAt: "",
         retryCategory: row.error_kind === "corrupted" || row.error_kind === "review_rejected" ? "failed_archives/corrupted_archives" : "failed_archives/other",
+        category: row.error_kind === "corrupted" || row.error_kind === "review_rejected" ? "failed_archives/corrupted_archives" : "failed_archives/other",
       };
       added.push(job);
     }
@@ -333,7 +338,7 @@ export async function performPasswordMove(
       }
       return {
         kind: "rejected",
-        message: `${del ? "Move to category" : "Restore"} failed (exit ${res.code}) for ${p.dest}: ${detail}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`,
+        message: `${del ? `Moving to ${category} failed` : "Restore failed"} (exit ${res.code}) for ${p.dest}: ${detail}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`,
         level: "err",
       };
     }
@@ -424,12 +429,10 @@ function activeJobForSkip(id?: number): JobState | undefined {
   return undefined;
 }
 
-const no_skip_phases = ["Moving to category"];
-
 export function requestSkipArchive(id?: number): boolean {
   if (!engineState.running || engineState.stage !== "extracting") return false;
   const job = activeJobForSkip(id);
-  if (!job || no_skip_phases.includes(job.phase)) return false;
+  if (!job || isCategoryMovePhase(job.phase)) return false;
   job.skipArchive = true;
   killActiveProcs(job.id);
   return true;
@@ -456,7 +459,7 @@ class ArchiveSkipRequested extends Error {
 }
 
 function throwIfSkipArchive(job: JobState): void {
-  if (engineState.forceStop || (job.skipArchive && !no_skip_phases.includes(job.phase))) {
+  if (engineState.forceStop || (job.skipArchive && !isCategoryMovePhase(job.phase))) {
     throw new ArchiveSkipRequested();
   }
 }
@@ -1397,6 +1400,7 @@ async function runEngineBody(): Promise<void> {
         parts: parseArchiveParts(row.parts),
         finishedAt: "",
         ...(row.retryCategory ? { retryCategory: row.retryCategory } : {}),
+        ...(row.retryCategory ? { category: row.retryCategory } : {}),
       });
     });
 
@@ -1526,7 +1530,8 @@ async function runEngineBody(): Promise<void> {
         }
       };
       const moveToCategory = (category: Category, label: string) => {
-        setStage("Moving to category");
+        job.category = category;
+        setStage(movingToCategoryPhase(category));
         return withRetries(
           job,
           policy,
@@ -1554,6 +1559,7 @@ async function runEngineBody(): Promise<void> {
         job.skipArchive = false;
         await markRunTouch(Number(row.id), runRowId);
         if (moved.sourceMissing) {
+          job.category = undefined;
           await setArchiveStatus(row.id, "failed", "source_missing");
           fail(
             `source missing while moving skipped archive: ${rel}`,
@@ -1562,6 +1568,7 @@ async function runEngineBody(): Promise<void> {
           );
           result = "failed";
         } else if (moved.code !== 0) {
+          job.category = "failed_archives/other";
           await setArchiveStatus(row.id, "failed", "other");
           fail(`category move failed: ${rel}`, categoryMoveDetail(moved));
           result = "failed";
@@ -1603,6 +1610,7 @@ async function runEngineBody(): Promise<void> {
         await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
         job.retryCategory = undefined;
         const kind = moved.sourceMissing ? "source_missing" : errorKind;
+        job.category = kind === "source_missing" ? undefined : category;
         await setArchiveStatus(row.id, "failed", kind);
         fail(
           `${errorKind}: ${rel}`,
@@ -1616,6 +1624,7 @@ async function runEngineBody(): Promise<void> {
         await markRunTouch(Number(row.id), runRowId);
         job.skipArchive = false;
         if (moved.sourceMissing) {
+          job.category = undefined;
           await setArchiveStatus(row.id, "failed", "source_missing");
           fail(
             `source missing while finalizing archive: ${rel}`,
@@ -1624,6 +1633,7 @@ async function runEngineBody(): Promise<void> {
           );
           result = "failed";
         } else if (moved.code !== 0) {
+          job.category = "failed_archives/other";
           await setArchiveStatus(row.id, "failed", "other");
           fail(`category move failed: ${rel}`, categoryMoveDetail(moved));
           result = "failed";
@@ -1656,6 +1666,7 @@ async function runEngineBody(): Promise<void> {
         if (placed) {
           await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
           job.retryCategory = undefined;
+          job.category = undefined;
           await setArchiveStatus(row.id, "awaiting_review", null);
           await markRunTouch(Number(row.id), runRowId);
           logger.info(`awaiting review: ${rel}`);
@@ -1829,7 +1840,8 @@ async function runEngineBody(): Promise<void> {
             const parent = dirOfRel(rel);
             const baseName = baseNameOf(rel);
             const treeRel = parent ? `${parent}/${stem(baseName)}` : stem(baseName);
-            setStage("Moving to category");
+            job.category = category;
+            setStage(movingToCategoryPhase(category));
             await rc.moveToPath(tmp, categoryPath(appSpec, category, treeRel), ref);
             setStage("");
             await finalizeSkip(postSkip, `extracted tree: ${describeArchiveStats(exStats)}`);
@@ -1866,6 +1878,7 @@ async function runEngineBody(): Promise<void> {
             "archive already moved to its category; finalized as done",
           );
           if (!settledInCategory) {
+            job.category = undefined;
             await setArchiveStatus(row.id, "queued", null, [
               "done",
               "auto_skipped",
@@ -1875,6 +1888,7 @@ async function runEngineBody(): Promise<void> {
           }
           await markRunTouch(Number(row.id), runRowId);
           if (settledInCategory) {
+            job.category = "complete_extraction";
             result = "done";
           } else {
             if (engineState.forceStop) {

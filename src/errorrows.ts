@@ -1,6 +1,7 @@
 import { esc } from "./ui";
-import { capNotice, emptyState, logActions, pill, stageBadge } from "./cardui";
+import { capNotice, categoryPill, emptyState, logActions, pill, stageBadge } from "./cardui";
 import { baseNameOf } from "./domain";
+import { categoryForRow } from "./appdir";
 import { command_separator, stageOf } from "./log";
 
 export interface ErrorRow {
@@ -9,6 +10,9 @@ export interface ErrorRow {
   error_kind: string;
   updated_at: string;
   stage: string;
+  status?: string;
+  review_state?: string | null;
+  review_decision?: string | null;
 }
 
 const app_line = /^(?:skipped \(|killed:|recovered:|archive error:|listing failed|command failed with exit|post-extraction listing failed)/;
@@ -88,7 +92,14 @@ function errorCard(r: ErrorRow, canRetry = false): string {
         <div class="error-card-head">
           <span class="error-name" title="${esc(r.path)}">${esc(name)}</span>
           <span class="queue-id">Queue ID #${r.id}</span>
-          ${stage}${pill(r.error_kind, cls)}
+          ${stage}${pill(r.error_kind, cls)}${categoryPill(
+            categoryForRow({
+              status: r.status ?? "failed",
+              error_kind: r.error_kind,
+              review_state: r.review_state ?? null,
+              review_decision: r.review_decision ?? null,
+            }),
+          )}
         </div>
         <div class="error-path muted">${esc(r.path)}</div>
         <div class="error-card-foot">
@@ -121,7 +132,7 @@ export async function readErrorRows(
   store: { query: <T>(sql: string, params?: unknown[]) => Promise<T[]> },
 ): Promise<ErrorRow[]> {
   const rows = await store.query<Omit<ErrorRow, "message">>(
-    "SELECT id, path, error_kind, updated_at FROM archives WHERE error_kind IS NOT NULL AND error_kind <> 'password' ORDER BY updated_at DESC LIMIT 500",
+    "SELECT id, path, error_kind, updated_at, status, review_state, review_decision FROM archives WHERE error_kind IS NOT NULL AND error_kind <> 'password' ORDER BY updated_at DESC LIMIT 500",
   );
   if (rows.length === 0) return [];
   const ids = rows.map((r) => Number(r.id));

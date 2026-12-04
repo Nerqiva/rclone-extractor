@@ -640,7 +640,7 @@ async function movePasswordArchive(
     return passwordListResponse(
       c,
       direction === "delete"
-        ? "Queued. The archive will move to its category when the current archive finishes."
+        ? "Queued. The archive will move to protected_archives when the current archive finishes."
         : "Queued. The archive will be restored when the current archive finishes.",
     );
   }
@@ -653,7 +653,7 @@ async function movePasswordArchive(
   }
   return passwordListResponse(
     c,
-    result.direction === "delete" ? "Moved to its category." : "Restored. Queued for the next run.",
+    result.direction === "delete" ? "Moved to protected_archives." : "Restored. Queued for the next run.",
   );
 }
 

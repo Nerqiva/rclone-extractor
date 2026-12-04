@@ -16,6 +16,7 @@ export function liveArchiveStates(
         stats: job.stats,
         attempt: job.attempt,
         cooldownUntil: job.cooldownUntil,
+        category: job.category,
       },
     ]),
   );
