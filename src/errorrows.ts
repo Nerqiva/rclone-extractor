@@ -70,7 +70,7 @@ export function relativeTime(iso: string): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-function errorCard(r: ErrorRow, canRetry = false): string {
+function errorCard(r: ErrorRow, canRevert = false): string {
   const cls = kind_class[r.error_kind] || "err";
   const name = baseNameOf(r.path) || r.path;
   const idAttr = encodeURIComponent(String(r.id));
@@ -105,7 +105,7 @@ function errorCard(r: ErrorRow, canRetry = false): string {
         <div class="error-card-foot">
           <span class="muted" title="${esc(r.updated_at)}">${esc(relativeTime(r.updated_at))}</span>
           <span class="error-actions">
-            ${canRetry ? `<button class="btn small primary" type="button" hx-post="/archives/${idAttr}/retry" hx-swap="none" title="Retry this archive">Retry</button>` : ""}
+            ${canRevert ? `<button class="btn small primary" type="button" hx-post="/archives/${idAttr}/revert" hx-swap="none" title="Move this archive back to its original location" data-confirm="Move this archive back to its original location?|Revert">Revert</button>` : ""}
             ${actions}
           </span>
         </div>
@@ -117,8 +117,8 @@ export function renderFailureCards(rows: ErrorRow[]): string {
   const failures = rows.filter((r) => !isInformationalKind(r.error_kind));
   const notice = capNotice(rows.length, 500, "archives with errors");
   if (!failures.length) return `${notice}${emptyState("<p>No failed archives.</p>")}`;
-  const retry = `<div class="retry-bar"><form hx-post="/run/retry-failed" hx-swap="none"><button class="btn small primary" type="submit" title="Re-queue failed archives">Retry failed archives</button></form></div>`;
-  return `${notice}${retry}<div class="error-grid">${failures.map((row) => errorCard(row, true)).join("")}</div>`;
+  const revertAll = `<div class="retry-bar"><button class="btn small primary" type="button" hx-post="/run/revert-all" hx-swap="none" title="Move all failed archives back to their original locations" data-confirm="Move all failed archives back to their original locations?|Revert all">Revert all</button></div>`;
+  return `${notice}${revertAll}<div class="error-grid">${failures.map((row) => errorCard(row, true)).join("")}</div>`;
 }
 
 export function renderSkipCards(rows: ErrorRow[]): string {

@@ -9,13 +9,14 @@ import {
   setQueuedSkip,
   performPasswordMove,
   queuePasswordMove,
+  performRevert,
+  queueRevert,
   parseConcurrency,
   max_concurrency,
   clampConcurrency,
   parseCooldownSeconds,
   parseInspectionDelayMinutes,
   applyPendingReviewDecisions,
-  queueFailedArchives,
 } from "../engine";
 import { esc, toastTriggerHeaders } from "../ui";
 import { normalizeRcloneConf } from "../rcloneconf";
@@ -26,6 +27,7 @@ import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "../appdir";
 import { requestReviewDecision } from "../db";
 import { setArchiveStatus } from "../listing";
 import { archive_types_all, supported_archive_types } from "../archive";
+import { insertLogLines } from "../log";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { controlsFragment, configForm, queueSkipButton } from "../views";
 import { progressPanel } from "./dashboard";
@@ -88,21 +90,6 @@ async function startRun(c: Context) {
 }
 
 actions.post("/run/start", (c) => startRun(c));
-
-async function retryArchives(c: Context, ids?: number[]) {
-  const result = await queueFailedArchives(ids);
-  const currentRun = engineState.running && engineState.acceptingRetries;
-  const message = result.ok
-    ? `${result.queued} failed archive(s) queued for retry${currentRun ? " in the current run" : " for the next run"}.`
-    : result.message;
-  return c.html(controlsFragment(), 200, toastTriggerHeaders(message, result.ok ? "ok" : "err"));
-}
-
-actions.post("/run/retry-failed", (c) => retryArchives(c));
-actions.post("/archives/:id/retry", (c) => {
-  const id = Number(c.req.param("id"));
-  return retryArchives(c, Number.isInteger(id) && id > 0 ? [id] : []);
-});
 
 actions.post("/run/stop", async (c) => {
   const form = await c.req.formData().catch(() => null);
@@ -662,6 +649,61 @@ async function movePasswordArchive(
 
 actions.post("/archives/:id/delete", (c) => movePasswordArchive(c, "delete"));
 actions.post("/archives/:id/restore", (c) => movePasswordArchive(c, "restore"));
+async function logRevertRejection(id: number, message: string): Promise<void> {
+  await insertLogLines(
+    { scope: "run", refId: engineState.runId, kind: "errors" },
+    [`revert id=${id} rejected: ${message}`],
+  ).catch(() => {});
+}
+
+function revertResponse(c: Context, message: string, kind: "ok" | "err" = "ok"): Response {
+  return c.html("", 200, toastTriggerHeaders(message, kind));
+}
+
+/** Move a failed archive back to its original location (rclone moveto). */
+async function revertArchive(c: Context): Promise<Response> {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return revertResponse(c, "Not found.", "err");
+  if (engineState.running) {
+    if (!queueRevert(id)) return revertResponse(c, "A revert for this archive is already queued.", "err");
+    return revertResponse(c, "Queued. The archive will move back when the current archive finishes.");
+  }
+  const result = await performRevert(id);
+  if (result.kind === "rejected") {
+    await logRevertRejection(id, result.message);
+    return revertResponse(c, result.message, result.level);
+  }
+  return revertResponse(c, "Reverted. Queued to be re-scanned from its original location.");
+}
+
+actions.post("/archives/:id/revert", (c) => revertArchive(c));
+
+/** Bulk Revert all failed archives back to their original locations. */
+actions.post("/run/revert-all", async (c) => {
+  const rows = await store.query<{ id: number }>(
+    "SELECT id FROM archives WHERE status='failed' ORDER BY updated_at DESC",
+  );
+  if (rows.length === 0) return revertResponse(c, "No failed archives to revert.", "err");
+  let reverted = 0;
+  let rejected = 0;
+  for (const row of rows) {
+    const id = Number(row.id);
+    if (engineState.running) {
+      if (queueRevert(id)) reverted++;
+      else rejected++;
+      continue;
+    }
+    const result = await performRevert(id);
+    if (result.kind === "reverted") reverted++;
+    else {
+      rejected++;
+      await logRevertRejection(id, result.message);
+    }
+  }
+  const message = `${reverted} archive(s) reverted${rejected ? `, ${rejected} rejected` : ""}.`;
+  return revertResponse(c, message, reverted ? "ok" : "err");
+});
+
 
 async function reviewDecisionResponse(
   c: Context,
