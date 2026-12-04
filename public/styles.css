@@ -1216,7 +1216,7 @@ textarea {
   font-size: 11px;
   margin: 6px 0 8px;
 }
-.retry-bar {
+.revert-bar {
   margin: 6px 0 10px;
 }
 #config-saved-note:focus {

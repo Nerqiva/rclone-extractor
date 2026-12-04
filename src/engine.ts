@@ -432,8 +432,8 @@ export async function performRevert(id: number): Promise<RevertResult> {
     }
     moved.push(p);
   }
-  await setArchiveStatus(id, "queued", null);
   await store.run("UPDATE archives SET retry=TRUE WHERE id=?", [id]);
+  await setArchiveStatus(id, "queued", null);
   return { kind: "reverted" };
 }
 
@@ -1620,6 +1620,7 @@ async function runEngineBody(): Promise<void> {
         await markRunTouch(Number(row.id), runRowId);
         if (moved.sourceMissing) {
           job.category = undefined;
+          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
           await setArchiveStatus(row.id, "failed", "source_missing");
           fail(
             `source missing while moving skipped archive: ${rel}`,
@@ -1629,6 +1630,7 @@ async function runEngineBody(): Promise<void> {
           result = "failed";
         } else if (moved.code !== 0) {
           job.category = "failed_archives/other";
+          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
           await setArchiveStatus(row.id, "failed", "other");
           fail(`category move failed: ${rel}`, categoryMoveDetail(moved));
           result = "failed";
@@ -1679,6 +1681,7 @@ async function runEngineBody(): Promise<void> {
         job.skipArchive = false;
         if (moved.sourceMissing) {
           job.category = undefined;
+          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
           await setArchiveStatus(row.id, "failed", "source_missing");
           fail(
             `source missing while finalizing archive: ${rel}`,
@@ -1688,6 +1691,7 @@ async function runEngineBody(): Promise<void> {
           result = "failed";
         } else if (moved.code !== 0) {
           job.category = "failed_archives/other";
+          await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [row.id]);
           await setArchiveStatus(row.id, "failed", "other");
           fail(`category move failed: ${rel}`, categoryMoveDetail(moved));
           result = "failed";
@@ -1729,6 +1733,19 @@ async function runEngineBody(): Promise<void> {
       };
 
       try {
+        if (job.priority) {
+          const source = `${rc.root}/${rel}`;
+          if ((await rc.existsFullPath(source)) !== true) {
+            await finalizeFailed("failed_archives/other", "source_missing", `reverted archive source is missing: ${rel}`);
+            return;
+          }
+          for (const part of job.parts) {
+            if ((await rc.existsFullPath(`${rc.root}/${part}`)) !== true) {
+              await finalizeFailed("failed_archives/other", "source_missing", `reverted archive part is missing: ${part}`);
+              return;
+            }
+          }
+        }
         setStage("Extracting");
         const runPartialInspection = async () => {
           if (extractionDone || partialVerdict || job.skipArchive) return;

@@ -117,7 +117,7 @@ export function renderFailureCards(rows: ErrorRow[]): string {
   const failures = rows.filter((r) => !isInformationalKind(r.error_kind));
   const notice = capNotice(rows.length, 500, "archives with errors");
   if (!failures.length) return `${notice}${emptyState("<p>No failed archives.</p>")}`;
-  const revertAll = `<div class="retry-bar"><button class="btn small primary" type="button" hx-post="/run/revert-all" hx-swap="none" title="Move all failed archives back to their original locations" data-confirm="Move all failed archives back to their original locations?|Revert all">Revert all</button></div>`;
+  const revertAll = `<div class="revert-bar"><button class="btn small primary" type="button" hx-post="/run/revert-all" hx-swap="none" title="Move all failed archives back to their original locations" data-confirm="Move all failed archives back to their original locations?|Revert all">Revert all</button></div>`;
   return `${notice}${revertAll}<div class="error-grid">${failures.map((row) => errorCard(row, true)).join("")}</div>`;
 }
 
