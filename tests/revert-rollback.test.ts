@@ -36,6 +36,7 @@ const binPath = join(binDir, "rclone");
 writeFileSync(binPath, stub);
 chmodSync(binPath, 0o755);
 process.env.RCLONE_BIN = binPath;
+process.env.RCLONEX_BIN = binPath;
 
 const db = await import(${JSON.stringify(join(process.cwd(), "src/db"))});
 const engine = await import(${JSON.stringify(join(process.cwd(), "src/engine"))});

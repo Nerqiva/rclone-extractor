@@ -148,7 +148,7 @@ test("revert moves a failed archive back, rejects safely, defers single-flight",
     env[k] = v;
   }
   env.RCLONE_BIN = "/usr/bin/rclone";
-  env.RCLONEX_BIN = "rclonex";
+  env.RCLONEX_BIN = "/usr/bin/rclone";
   env.DATA_DIR = mkdtempSync(join(tmpdir(), "rx-revert-data-"));
   const r = Bun.spawnSync(["bun", scriptPath], { env, stdout: "pipe", stderr: "pipe" });
   const out = r.stdout.toString() + r.stderr.toString();
