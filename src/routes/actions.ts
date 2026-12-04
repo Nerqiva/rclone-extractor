@@ -689,9 +689,14 @@ actions.post("/archives/:id/revert", (c) => revertArchive(c));
 
 /** Bulk Revert all failed archives back to their original locations. */
 actions.post("/run/revert-all", async (c) => {
-  const rows = await store.query<{ id: number }>(
-    "SELECT id FROM archives WHERE status='failed' ORDER BY updated_at DESC",
-  );
+  let rows: { id: number }[];
+  try {
+    rows = await store.query<{ id: number }>(
+      "SELECT id FROM archives WHERE status='failed' ORDER BY updated_at DESC",
+    );
+  } catch {
+    return revertResponse(c, "Could not read failed archives.", "err");
+  }
   if (rows.length === 0) return revertResponse(c, "No failed archives to revert.", "err");
   let reverted = 0;
   let rejected = 0;
