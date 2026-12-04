@@ -16,7 +16,15 @@ beforeAll(async () => {
   mkdirSync(scanRoot, { recursive: true });
 
   const script = `#!/bin/sh
-if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "--config" ]; then
+  shift 2
+  command="$1"
+  shift
+else
+  command="$1"
+  shift
+fi
+set -- "$command" "$@"
 case "$1" in
   version) echo 'rclone v0.0.0-test'; exit 0 ;;
   lsl) echo 'entry'; exit 0 ;;
@@ -30,11 +38,8 @@ case "$1" in
 esac
 exit 0
 `;
-  for (const name of ["rclone", "rclonex"]) {
-    writeFileSync(join(binDir, name), script, { mode: 0o755 });
-  }
+  writeFileSync(join(binDir, "rclonex"), script, { mode: 0o755 });
   process.env.PATH = `${binDir}:${process.env.PATH}`;
-  process.env.RCLONE_BIN = join(binDir, "rclone");
   process.env.RCLONEX_BIN = join(binDir, "rclonex");
 
   db = await import("../src/db");

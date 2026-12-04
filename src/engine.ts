@@ -125,7 +125,7 @@ export const engineState = {
   startedAt: "",
   finishedAt: "",
   lastError: "",
-  // Short human-readable label for the rclone command/phase currently in
+  // Short human-readable label for the RcloneX command/phase currently in
   // flight ("Listing archives", "Extracting", ...). Drives the per-command
   // progress bar and status badge in the dashboard.
   activity: "",
@@ -137,7 +137,7 @@ export const engineState = {
   // exact reason until the page reloads (the DB has it permanently).
   interruptReason: "",
   // UI state for the stop button: stopRequested = soft stop asked (current
-  // archive finishes first), forceStop = hard stop asked (rclone killed
+  // archive finishes first), forceStop = hard stop asked (RcloneX killed
   // immediately). Set/reset by stopEngine/forceStopEngine and runEngine.
   stopRequested: false,
   forceStop: false,
@@ -408,7 +408,7 @@ export function stopEngine(): void {
   requestCancel();
 }
 
-/** Hard stop: kill the in-flight rclone process immediately. */
+/** Hard stop: kill the in-flight RcloneX process immediately. */
 export function forceStopEngine(): void {
   if (!engineState.running && !engineState.starting) return;
   requestCancel();
@@ -1369,15 +1369,10 @@ async function runEngineBody(): Promise<void> {
     // only that job's processes.
     const makeRunners = async () => {
       const rc = await Rclone.fromSettings(logger, runConf ? { confPath: runConf } : {});
-      // RcloneX is the only extractor, so it is always available.
-      const rx = await Rclone.fromSettings(
-        logger,
-        runConf ? { rclonex: true, confPath: runConf } : { rclonex: true },
-      );
       // Separate listing runner for the timed in-flight check: it never has a
       // proc owner, so a targeted skip cannot interrupt a half-finished list.
       const inspect = await Rclone.fromSettings(logger, runConf ? { confPath: runConf } : {});
-      return { rc, rx, inspect };
+      return { rc, inspect };
     };
 
     engineState.concurrency = clampConcurrency(cfg["concurrency"] ?? "1");
@@ -1441,7 +1436,6 @@ async function runEngineBody(): Promise<void> {
     const processArchive = async (
       job: JobState,
       rc: Rclone,
-      rclonexRc: Rclone | null,
       inspect: Rclone,
     ) => {
       const row = { id: job.id, path: job.rel };
@@ -1456,7 +1450,7 @@ async function runEngineBody(): Promise<void> {
       // when the worker claims it.
       const rel = row.path;
       // Defense in depth: stored paths must still be safe when passed to
-      // rclone. Fail them instead of executing.
+      // RcloneX. Fail them instead of executing.
       if (!isSafeRel(rel)) {
         await setArchiveStatus(row.id, "failed", "unsafe_path");
         await markRunTouch(Number(row.id), runRowId);
@@ -1485,17 +1479,15 @@ async function runEngineBody(): Promise<void> {
       await markRunTouch(Number(row.id), runRowId);
       logger.info(`archive #${row.id} started: ${rel}`);
 
-      const extractor = rclonexRc ?? rc;
       const tmp = tmpExtractedDataDir(tmpRoot, row.id);
       const archiveTmpDir = tmp;
       const ref = { scope: "archive" as const, refId: row.id, kind: "extract" as const };
-      // Stamp the stage onto every runner so each command marker in this
+      // Stamp the stage onto each runner so each command marker in this
       // archive's log reads stage -> command -> native output. The inspection
       // runner has no proc owner, so a targeted skip cannot interrupt it.
       const setStage = (label: string) => {
         setActivity(label, job);
         rc.stage = label;
-        if (rclonexRc) rclonexRc.stage = label;
         inspect.stage = label;
       };
       let result: "done" | "failed" | "skipped" = "failed";
@@ -1729,13 +1721,13 @@ async function runEngineBody(): Promise<void> {
           job,
           policy,
           () =>
-            extractor.extract(
+            rc.extract(
               rel,
               tmp,
               ref,
               statsTracker(runRowId, job),
-              rclonexRc ? rclonexFlags : undefined,
-              rclonexRc ? rclonexEnv : undefined,
+              rclonexFlags,
+              rclonexEnv,
               archiveSource,
             ),
           {
@@ -1934,7 +1926,7 @@ async function runEngineBody(): Promise<void> {
     };
 
     const workers = Array.from({ length: engineState.concurrency }, async () => {
-      const { rc, rx, inspect } = await makeRunners();
+      const { rc, inspect } = await makeRunners();
       while (true) {
         if (
           engineState.stopRequested ||
@@ -1966,17 +1958,14 @@ async function runEngineBody(): Promise<void> {
         job.stats = null;
         engineState.activeIds.add(job.id);
         rc.setProcOwner(job.id);
-        rx?.setProcOwner(job.id);
         rc.onCommand = (command) => persistCommand(command, job);
-        if (rx) rx.onCommand = (command) => persistCommand(command, job);
         refreshPrimaryMirror();
         try {
-          await processArchive(job, rc, rx, inspect);
+          await processArchive(job, rc, inspect);
           engineState.signalJobs();
         } finally {
           engineState.activeIds.delete(job.id);
           rc.setProcOwner(null);
-          rx?.setProcOwner(null);
           refreshPrimaryMirror();
           await drainOnce();
         }

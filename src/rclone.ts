@@ -19,7 +19,6 @@ import {
   RCLONE_CONF_PATH,
   RCLONE_CONF_FALLBACK_DIR,
   RCLONE_CONF_FALLBACK_PATH,
-  RCLONE_BIN,
   RCLONEX_BIN,
   DATA_DIR,
 } from "./config";
@@ -32,14 +31,14 @@ type SpawnError = Error & { code?: string };
 
 /**
  * Map Bun's raw posix_spawn errors onto a single actionable message. The raw
- * ENOEXEC ("unknown error, posix_spawn 'rclone'") is unusable in a deploy log,
+ * ENOEXEC ("unknown error, posix_spawn 'rclonex'") is unusable in a deploy log,
  * so callers get the probable cause and the fix (matching arch, or the
- * RCLONE_BIN/RCLONEX_BIN env var).
+ * RCLONEX_BIN env var).
  */
 function describeSpawnError(
   e: unknown,
   bin: string,
-  binEnv: string = "RCLONE_BIN",
+  binEnv: string = "RCLONEX_BIN",
 ): string {
   const err = (e ?? {}) as SpawnError;
   const code = err.code ?? "";
@@ -47,7 +46,7 @@ function describeSpawnError(
   switch (code) {
     case "ENOEXEC":
       hint =
-        "the binary is built for a different CPU architecture or is corrupt (e.g. an arm64 container holding an amd64 rclone)";
+        "the binary is built for a different CPU architecture or is corrupt (e.g. an arm64 container holding an amd64 rclonex)";
       break;
     case "ENOENT":
       hint = "the binary is not installed or not on PATH";
@@ -62,15 +61,14 @@ function describeSpawnError(
       hint = String(err.message ?? e ?? "unknown error");
   }
   return (
-    `could not start ${binEnv === "RCLONEX_BIN" ? "rclonex" : "rclone"} (${code || "unknown error"}): ${hint}. ` +
+    `could not start rclonex (${code || "unknown error"}): ${hint}. ` +
     `bin=${bin}. Install the build matching this CPU architecture or set ${binEnv} to a full path.`
   );
 }
 
 // Children get a minimal env: the app's own secrets (APP_PASSWORD,
-// SECRET_KEY, DATABASE_URL) must never leak into rclone/rclonex processes.
-// RCLONE_* is passed through. Users may configure rclone entirely through
-// the environment (RCLONE_CONFIG_<remote>_*).
+// SECRET_KEY, DATABASE_URL) must never leak into rclonex processes.
+// RCLONE_* is passed through for remote and backend configuration.
 function minimalEnv(): Record<string, string> {
   const keep = [
     "PATH", "HOME", "TMPDIR", "TZ", "LANG",
@@ -131,9 +129,7 @@ function spawnBinary(
     });
     return proc;
   } catch (e) {
-    // Error text only; the binary name decides which env var we suggest.
-    const binEnv = bin.includes("rclonex") ? "RCLONEX_BIN" : "RCLONE_BIN";
-    const wrapped = new Error(describeSpawnError(e, bin, binEnv)) as SpawnFailure & {
+    const wrapped = new Error(describeSpawnError(e, bin)) as SpawnFailure & {
       code?: string;
     };
     // Keep the original posix_spawn code so callers can format it without
@@ -351,27 +347,20 @@ export interface RcloneHealth {
 }
 
 let healthCache: Promise<RcloneHealth> | null = null;
-let healthCacheX: Promise<RcloneHealth> | null = null;
 
 /**
- * Probe the configured rclone once per process. Used at boot (so a broken
+ * Probe the configured rclonex once per process. Used at boot (so a broken
  * binary is visible in the deploy logs) and on the config page. Never throws.
  */
-export function checkRclone(): Promise<RcloneHealth> {
-  healthCache ??= probe(RCLONE_BIN, "rclone");
-  return healthCache;
-}
-
-/** Probe the configured rclonex once per process; mirrors checkRclone. */
 export function checkRclonex(): Promise<RcloneHealth> {
-  healthCacheX ??= probe(RCLONEX_BIN, "rclonex", "RCLONEX_BIN");
-  return healthCacheX;
+  healthCache ??= probe(RCLONEX_BIN, "rclonex");
+  return healthCache;
 }
 
 async function probe(
   bin: string,
   label: string,
-  binEnv: string = "RCLONE_BIN",
+  binEnv: string = "RCLONEX_BIN",
 ): Promise<RcloneHealth> {
   try {
     const proc = spawnBinary(bin, ["version"], {
@@ -559,7 +548,6 @@ export class Rclone {
     private runLog?: Logger,
     /** --config target; defaults to the shared working copy, pass a per-run snapshot to isolate a run. */
     private confPath: string = effectiveConfPath,
-    public binaryKind: "rclone" | "rclonex" = "rclone",
     private procOwner: number | null = null,
   ) {}
 
@@ -581,10 +569,7 @@ export class Rclone {
   }
 
   /**
-   * Build an Rclone runner. By default it targets the rclone binary;
-   * `opts.rclonex` targets the rclonex binary (Nerqiva/rclonex) with its own
-   * extra-flags field and --config. The listing filter always includes the
-   * RcloneX formats, since RcloneX is the only extractor.
+   * Build a runner targeting the RcloneX binary.
    *
    * When `opts.confPath` is set (per-run private snapshot), the instance
    * points --config at that file and the shared working copy is left
@@ -594,7 +579,7 @@ export class Rclone {
    */
   static async fromSettings(
     runLog?: Logger,
-    opts: { rclonex?: boolean; confPath?: string } = {},
+    opts: { confPath?: string } = {},
   ): Promise<Rclone> {
     // One read of the settings table per runner instead of one query per key.
     // The snapshot is taken at call time, so a config change between runs still
@@ -616,24 +601,23 @@ export class Rclone {
       // truncated config, and never leave credentials world-readable. When
       // the primary path under DATA_DIR is not writable for any reason, the
       // working copy falls back to /tmp/app/data; a failure there is only a
-      // warning. Rclone itself will report the unreadable/missing file.
+      // warning. RcloneX itself will report the unreadable/missing file.
       const notice = syncConfFile(conf);
       if (notice) runLog?.warn(notice);
     }
 
     return new Rclone(
-      opts.rclonex ? RCLONEX_BIN : RCLONE_BIN,
+      RCLONEX_BIN,
       root,
       extra,
       runLog,
       opts.confPath,
-      opts.rclonex ? "rclonex" : "rclone",
     );
   }
 
   /** Arguments for this runner's own command group, never another command's. */
   private extraArgs(command: string): string[] {
-    const key = extraFlagKey(this.binaryKind, command);
+    const key = extraFlagKey(command);
     return key ? this.extra[key] ?? [] : [];
   }
 

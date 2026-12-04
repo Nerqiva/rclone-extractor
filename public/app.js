@@ -246,6 +246,15 @@
   }
   window.appUnmark = function (button) { mark(button, false); };
 
+  document.body.addEventListener("change", function (event) {
+    var allTypes = event.target.closest('input[name="archive_types_all"]');
+    if (!allTypes) return;
+    var group = document.getElementById("archive-type-groups");
+    if (!group) return;
+    var types = group.querySelectorAll('input[name="archive_types"]');
+    for (var i = 0; i < types.length; i++) types[i].disabled = allTypes.checked;
+  });
+
   document.body.addEventListener("htmx:configRequest", function (event) {
     var meta = document.querySelector('meta[name="csrf-token"]');
     if (meta && meta.content) event.detail.headers["X-CSRF-Token"] = meta.content;

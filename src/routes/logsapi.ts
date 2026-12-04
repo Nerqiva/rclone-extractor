@@ -279,11 +279,11 @@ logsapi.get("/download/archive-file/active", (c) => {
 });
 
 /**
- * Download the archive file itself (not its log). Streams `rclone cat`
+ * Download the archive file itself (not its log). Streams `rclonex cat`
  * straight to the client. The archive can be huge, so nothing is buffered.
  *
  * Resumable: `Range` requests are answered with 206 + Content-Range (byte
- * window sliced out of the remote with `rclone cat --offset/--count`), and
+ * window sliced out of the remote with `rclonex cat --offset/--count`), and
  * every response advertises Accept-Ranges + Last-Modified. Archives up to
  * 32 MB are buffered and served with Content-Length; larger ones stream
  * chunked (the runtime reframes piped streams) and still carry
@@ -293,7 +293,7 @@ logsapi.get("/download/archive-file/active", (c) => {
  *
  * Concurrency 1: each stream registers itself while bytes flow; the UI
  * greys every archive Download button while at least one is active. A
- * client that disconnects kills the child rclone and unregisters.
+ * client that disconnects kills the child RcloneX process and unregisters.
  */
 logsapi.get("/download/archive-file/:id", async (c) => {
   noStore(c);

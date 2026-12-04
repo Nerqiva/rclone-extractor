@@ -1,10 +1,9 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// `Moving to <category> failed` needs a real rclone; run in a clean child
-// process so shared-suite env (RCLONE_BIN stubs, shared store) can't leak in.
+// Run in a clean child so shared-suite env and database state cannot leak in.
 const child_script = `
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,14 +47,15 @@ test("a failed password move reports Moving to protected_archives failed", () =>
   const dir = mkdtempSync(join(tmpdir(), "rx-catmove-test-"));
   const scriptPath = join(dir, "check.ts");
   writeFileSync(scriptPath, child_script);
+  const binPath = join(dir, "rclonex");
+  writeFileSync(binPath, `#!/bin/sh\nif [ "$1" = "--config" ]; then shift 2; fi\ncase "$1" in\n  version) echo 'rclonex v0.0.0-test' ;;\n  lsl) case "$*" in *protected_archives*) exit 3 ;; *) echo present ;; esac ;;\n  moveto) echo 'destination is not a directory' >&2; exit 1 ;;\nesac\n`, { mode: 0o755 });
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
-    if (k === "RCLONE_BIN" || k === "RCLONEX_BIN" || k === "DATABASE_URL") continue;
+    if (k === "RCLONEX_BIN" || k === "DATABASE_URL") continue;
     env[k] = v;
   }
-  env.RCLONE_BIN = "/usr/bin/rclone";
-  env.RCLONEX_BIN = "rclonex";
+  env.RCLONEX_BIN = binPath;
   env.DATA_DIR = mkdtempSync(join(tmpdir(), "rx-catmove-data-"));
   const r = Bun.spawnSync(["bun", scriptPath], { env, stdout: "pipe", stderr: "pipe" });
   const out = r.stdout.toString() + r.stderr.toString();

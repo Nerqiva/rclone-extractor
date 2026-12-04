@@ -16,9 +16,13 @@ beforeAll(async () => {
   mkdirSync(scanRoot, { recursive: true });
 
   const script = `#!/bin/sh
-if [ "$1" = "--config" ]; then shift 2; fi
-case "$1" in
-  version) echo 'rclone v0.0.0-test'; exit 0 ;;
+if [ "$1" = "--config" ]; then
+  shift 2
+fi
+command="$1"
+shift
+case "$command" in
+  version) echo 'rclonex v0.0.0-test'; exit 0 ;;
   lsl) echo 'entry'; exit 0 ;;
   lsf)
     case "$*" in
@@ -26,25 +30,28 @@ case "$1" in
       *--fast-list*)
         printf './good-set.part1.rar;100\\n./good-set.part2.rar;100\\n./bad-set.part1.rar;100\\n./bad-set.part2.rar;100\\n'
         exit 0 ;;
-      *good-set*) printf './big.bin;195\\n'; exit 0 ;;
-      *bad-set*) printf './big.bin;190\\n'; exit 0 ;;
+      *Rclone-Extractor-tmp*)
+        while read -r target size; do
+          if [ "$target" = "$1" ]; then printf './big.bin;%s\\n' "$size"; exit 0; fi
+        done < '${base}/extractions'
+        exit 0 ;;
       *) exit 0 ;;
     esac ;;
   archive)
-    if [ "$2" = "extract" ]; then
-      case "$3" in
-        *good-set*|*bad-set*) echo 'extraction failed' 1>&2; exit 1 ;;
+    if [ "$1" = "extract" ]; then
+      case "$2" in
+        *good-set*) printf '%s %s\\n' "$3" 195 >> '${base}/extractions' ;;
+        *bad-set*) printf '%s %s\\n' "$3" 190 >> '${base}/extractions' ;;
       esac
+      echo 'extraction failed' 1>&2
+      exit 1
     fi
     exit 0 ;;
 esac
 exit 0
 `;
-  for (const name of ["rclone", "rclonex"]) {
-    writeFileSync(join(binDir, name), script, { mode: 0o755 });
-  }
+  writeFileSync(join(binDir, "rclonex"), script, { mode: 0o755 });
   process.env.PATH = `${binDir}:${process.env.PATH}`;
-  process.env.RCLONE_BIN = join(binDir, "rclone");
   process.env.RCLONEX_BIN = join(binDir, "rclonex");
 
   db = await import("../src/db");

@@ -1,6 +1,8 @@
 import { test, expect } from "bun:test";
 import {
   isSupported,
+  archive_type_groups,
+  archive_types_all,
   supported_archive_types,
   isSupportedArchiveType,
   archiveTypeOf,
@@ -165,6 +167,12 @@ test("supported_archive_types lists every selectable type once, lowercase", () =
   for (const t of [".tar.gz", ".zip", ".tar", ".rar", ".7z", ".iso"])
     expect(supported_archive_types as readonly string[]).toContain(t);
   for (const t of supported_archive_types) expect(isSupported(`x${t}`)).toBe(true);
+  for (const t of [".apfs", ".arj", ".cab", ".cpio", ".dmg", ".qcow2", ".rpm", ".wim", ".xar", ".zipx"])
+    expect(supported_archive_types as readonly string[]).toContain(t);
+  expect(isSupported("single.gz")).toBe(false);
+  expect(isSupported("single.bz2")).toBe(false);
+  expect(isSupported("single.xz")).toBe(false);
+  expect(new Set(archive_type_groups.flatMap((group) => group.types)).size).toBe(supported_archive_types.length);
 });
 
 test("isSupportedArchiveType narrows unknown values", () => {
@@ -184,6 +192,8 @@ test("archiveTypeOf reports the queued type, case-insensitively, longest suffix 
   expect(archiveTypeOf("x.7z")).toBe(".7z");
   expect(archiveTypeOf("x.iso")).toBe(".iso");
   expect(archiveTypeOf("x.tar")).toBe(".tar");
+  expect(archiveTypeOf("disk.qcow2")).toBe(".qcow2");
+  expect(archiveTypeOf("rootfs.apfs")).toBe(".apfs");
   expect(archiveTypeOf("x.zip.001")).toBeNull();
   expect(archiveTypeOf("x.txt")).toBeNull();
   expect(archiveTypeOf("s.part1.rar")).toBe(".rar");
@@ -209,4 +219,5 @@ test("parseSelectedArchiveTypes defaults to all, keeps explicit empty, drops unk
     new Set([".zip", ".rar"]),
   );
   expect(parseSelectedArchiveTypes(JSON.stringify(supported_archive_types))).toEqual(all);
+  expect(parseSelectedArchiveTypes(JSON.stringify(archive_types_all))).toEqual(all);
 });

@@ -12,9 +12,17 @@ delete process.env.DATABASE_URL;
 const binDir = join(dataDir, "bin");
 mkdirSync(binDir, { recursive: true });
 writeFileSync(
-  join(binDir, "rclone"),
+  join(binDir, "rclonex"),
   `#!/bin/sh
-if [ "$1" = "--config" ]; then shift 2; fi
+if [ "$1" = "--config" ]; then
+  shift 2
+  command="$1"
+  shift
+else
+  command="$1"
+  shift
+fi
+set -- "$command" "$@"
 case "$1" in
   lsl) echo "entry"; exit 0 ;;
   lsf) exit 0 ;;
@@ -32,6 +40,7 @@ exit 0
   { mode: 0o755 },
 );
 process.env.PATH = `${binDir}:${process.env.PATH}`;
+process.env.RCLONEX_BIN = join(binDir, "rclonex");
 
 let app: Hono;
 let store: typeof import("../src/db").store;

@@ -7,14 +7,13 @@ import type { Hono } from "hono";
 const base = mkdtempSync(join(tmpdir(), "rx-import-settings-"));
 const binDir = join(base, "bin");
 mkdirSync(binDir, { recursive: true });
-const bin = join(binDir, "rclone");
+const bin = join(binDir, "rclonex");
 writeFileSync(
   bin,
   `#!/bin/sh\necho '  --config string'\necho '  --transfers int'\nexit 0\n`,
   { mode: 0o755 },
 );
 chmodSync(bin, 0o755);
-process.env.RCLONE_BIN = bin;
 process.env.RCLONEX_BIN = bin;
 process.env.DATA_DIR = join(base, "data");
 delete process.env.DATABASE_URL;

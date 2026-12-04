@@ -1,4 +1,4 @@
-import { RCLONE_BIN, RCLONEX_BIN } from "./config";
+import { RCLONEX_BIN } from "./config";
 
 /**
  * One row per user-editable extra-flags field. Readers, validation and the
@@ -8,7 +8,6 @@ import { RCLONE_BIN, RCLONEX_BIN } from "./config";
 export type ExtraFlagField = {
   key: string;
   label: string;
-  binary: "rclone" | "rclonex";
   command: string;
   desc: string;
 };
@@ -17,69 +16,56 @@ export const extra_flag_fields: readonly ExtraFlagField[] = [
   {
     key: "lsf_extra_flags",
     label: "Listing (lsf)",
-    binary: "rclone",
     command: "lsf",
-    desc: "Extra flags for rclone lsf (archive scan and temp-dir listing).",
+    desc: "Extra flags for rclonex lsf (archive scan and temp-dir listing).",
   },
   {
     key: "rclonex_extract_extra_flags",
     label: "RcloneX extraction (archive extract)",
-    binary: "rclonex",
     command: "archive extract",
     desc: "Extra flags for rclonex archive extract. Password and window flags are configured separately.",
   },
   {
     key: "move_extra_flags",
     label: "Promotion (move)",
-    binary: "rclone",
     command: "move",
-    desc: "Extra flags for rclone move (promoting extracted files).",
+    desc: "Extra flags for rclonex move (promoting extracted files).",
   },
   {
     key: "moveto_extra_flags",
     label: "Move (moveto)",
-    binary: "rclone",
     command: "moveto",
-    desc: "Extra flags for rclone moveto (category moves and Delete/Restore).",
+    desc: "Extra flags for rclonex moveto (category moves and Delete/Restore).",
   },
   {
     key: "cat_extra_flags",
     label: "Downloads (cat)",
-    binary: "rclone",
     command: "cat",
-    desc: "Extra flags for rclone cat (archive downloads).",
+    desc: "Extra flags for rclonex cat (archive downloads).",
   },
   {
     key: "lsl_extra_flags",
     label: "Exists check (lsl)",
-    binary: "rclone",
     command: "lsl",
-    desc: "Extra flags for rclone lsl (overwrite checks).",
+    desc: "Extra flags for rclonex lsl (overwrite checks).",
   },
   {
     key: "lsjson_extra_flags",
     label: "File stat (lsjson)",
-    binary: "rclone",
     command: "lsjson",
-    desc: "Extra flags for rclone lsjson (download size/mtime probe).",
+    desc: "Extra flags for rclonex lsjson (download size/mtime probe).",
   },
   {
     key: "purge_extra_flags",
     label: "Purge (purge)",
-    binary: "rclone",
     command: "purge",
-    desc: "Extra flags for rclone purge (temp cleanup).",
+    desc: "Extra flags for rclonex purge (temp cleanup).",
   },
 ] as const;
 
 /** The settings key a runner reads for one of its commands. */
-export function extraFlagKey(
-  binary: "rclone" | "rclonex",
-  command: string,
-): string | undefined {
-  return extra_flag_fields.find(
-    (f) => f.binary === binary && f.command === command,
-  )?.key;
+export function extraFlagKey(command: string): string | undefined {
+  return extra_flag_fields.find((f) => f.command === command)?.key;
 }
 
 /** Split a stored field into arguments. --config is never honored from a field. */
@@ -128,11 +114,8 @@ function helpEnv(): Record<string, string> {
 
 const helpCache = new Map<string, Promise<Set<string> | null>>();
 
-async function loadKnownFlags(
-  binary: "rclone" | "rclonex",
-  command: string,
-): Promise<Set<string> | null> {
-  const bin = binary === "rclonex" ? RCLONEX_BIN : RCLONE_BIN;
+async function loadKnownFlags(command: string): Promise<Set<string> | null> {
+  const bin = RCLONEX_BIN;
   const outputs: string[] = [];
   for (const args of [command.split(/\s+/).concat("--help"), ["help", "flags"]]) {
     try {
@@ -164,14 +147,11 @@ async function loadKnownFlags(
   return names.size > 0 ? names : null;
 }
 
-function knownFlags(
-  binary: "rclone" | "rclonex",
-  command: string,
-): Promise<Set<string> | null> {
-  const cacheKey = `${binary}\u0000${command}`;
+function knownFlags(command: string): Promise<Set<string> | null> {
+  const cacheKey = command;
   let pending = helpCache.get(cacheKey);
   if (!pending) {
-    pending = loadKnownFlags(binary, command);
+    pending = loadKnownFlags(command);
     helpCache.set(cacheKey, pending);
   }
   return pending;
@@ -188,11 +168,11 @@ export async function validateExtraFlags(
 ): Promise<FlagCheck> {
   const names = flagNames(parseExtraFlags(raw));
   if (names.length === 0) return { ok: true };
-  const known = await knownFlags(field.binary, field.command);
+  const known = await knownFlags(field.command);
   if (!known) {
     return {
       ok: true,
-      warning: `could not read ${field.binary} ${field.command} help; ${field.key} saved without validation`,
+      warning: `could not read rclonex ${field.command} help; ${field.key} saved without validation`,
     };
   }
   const unknown = names.filter((name) => !known.has(name));
@@ -213,7 +193,7 @@ export async function validateStoredExtraFlags(
     const check = await validateExtraFlags(field, raw);
     if (!check.ok) {
       problems.push(
-        `${field.key}: unknown flag(s) ${check.unknown.join(", ")} for ${field.binary} ${field.command}`,
+        `${field.key}: unknown flag(s) ${check.unknown.join(", ")} for rclonex ${field.command}`,
       );
     }
   }

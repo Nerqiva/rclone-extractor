@@ -15,7 +15,7 @@ import { configForm, controlsFragment } from "../views";
 import { encryptionEnabled } from "../crypto";
 import { engineState } from "../engine";
 import { liveArchiveStates } from "../live";
-import { checkRclone, checkRclonex, pendingRcloneConfNotice } from "../rclone";
+import { checkRclonex, pendingRcloneConfNotice } from "../rclone";
 import { tailRendered, log_tail_limit } from "../log";
 import { readErrorRows, renderFailureCards, renderSkipCards } from "../errorrows";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
@@ -53,10 +53,6 @@ pages.get("/", async (c) => {
 
 pages.get("/config", async (c) => {
   const csrf = csrfFor(c);
-  const runtime = await checkRclone();
-  const runtimeRow = runtime.ok
-    ? `<dt>rclone</dt><dd><code>${esc(runtime.detail)}</code><br><span class="muted">${esc(runtime.bin)}</span></dd>`
-    : `<dt>rclone</dt><dd><span class="note err">not runnable</span><br><code>${esc(runtime.detail)}</code></dd>`;
   const rclonexRuntime = await checkRclonex();
   const rclonexRow = rclonexRuntime.ok
     ? `<dt>rclonex</dt><dd><code>${esc(rclonexRuntime.detail)}</code><br><span class="muted">${esc(rclonexRuntime.bin)}</span></dd>`
@@ -68,12 +64,7 @@ pages.get("/config", async (c) => {
   const backupCls = running ? "card is-disabled" : "card";
   const extra = `<div class="card">
     <h2 class="section-title" style="margin-top:0">Runtime</h2>
-    <dl class="detail-grid">${versionRow}${uptimeRow}${runtimeRow}${rclonexRow}</dl>
-    ${
-      runtime.ok
-        ? ""
-        : `<p class="muted">rclone not runnable. See deploy logs (<code>RCLONE_BIN</code>, arch match).</p>`
-    }
+    <dl class="detail-grid">${versionRow}${uptimeRow}${rclonexRow}</dl>
     ${
       rclonexRuntime && !rclonexRuntime.ok
         ? `<p class="muted">RcloneX is enabled but not runnable. All extraction will fail. Install the newest rclonex release or set <code>RCLONEX_BIN</code>.</p>`

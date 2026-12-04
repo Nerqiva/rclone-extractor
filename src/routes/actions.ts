@@ -25,7 +25,7 @@ import { loadTmpDirSettings } from "../tmpsweep";
 import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "../appdir";
 import { requestReviewDecision } from "../db";
 import { setArchiveStatus } from "../listing";
-import { supported_archive_types } from "../archive";
+import { archive_types_all, supported_archive_types } from "../archive";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { controlsFragment, configForm, queueSkipButton } from "../views";
 import { progressPanel } from "./dashboard";
@@ -298,9 +298,12 @@ actions.post("/config", async (c) => {
     );
   }
 
+  const allTypesSelected = form.get("archive_types_all") === archive_types_all;
   const submittedTypes = new Set(form.getAll("archive_types").map(String));
-  const selectedArchiveTypes = supported_archive_types.filter((t) => submittedTypes.has(t));
-  if (selectedArchiveTypes.length === 0) {
+  const selectedArchiveTypes = allTypesSelected
+    ? archive_types_all
+    : supported_archive_types.filter((t) => submittedTypes.has(t));
+  if (!allTypesSelected && selectedArchiveTypes.length === 0) {
     const msg = "Select at least one archive type.";
     return c.html(
       await configForm(`<p class="note err">${esc(msg)}</p>`),

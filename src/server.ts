@@ -3,7 +3,7 @@ import { serveStatic } from "hono/bun";
 import { APP_PASSWORD, BIND, PORT } from "./config";
 import { initDb, store } from "./db";
 import { recoverStale, finalizeCurrentRun } from "./engine";
-import { checkRclone, checkRclonex, killActiveProcs } from "./rclone";
+import { checkRclonex, killActiveProcs } from "./rclone";
 import { auth, authMiddleware, csrfMiddleware } from "./routes/auth";
 import { Logger, pruneOldLogs } from "./log";
 import { liveRunIds } from "./runs";
@@ -25,19 +25,12 @@ if (!APP_PASSWORD) {
  * blocked on rclone subprocesses or a large recovery.
  */
 async function bootChecks(): Promise<void> {
-  const rcloneHealth = await checkRclone();
-  if (rcloneHealth.ok) {
-    console.log(`rclone ok: ${rcloneHealth.detail} (${rcloneHealth.bin})`);
-  } else {
-    console.warn(`rclone not runnable: ${rcloneHealth.detail}`);
-  }
-
   const rclonexHealth = await checkRclonex();
   if (rclonexHealth.ok) {
     console.log(`rclonex ok: ${rclonexHealth.detail} (${rclonexHealth.bin})`);
   } else {
     console.warn(
-      `rclonex not runnable: ${rclonexHealth.detail}. RAR/7Z/ISO extraction will fail`,
+      `rclonex not runnable: ${rclonexHealth.detail}. Archive operations will fail`,
     );
   }
 

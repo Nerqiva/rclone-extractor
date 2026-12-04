@@ -29,18 +29,20 @@ beforeAll(async () => {
   const appDir = join(scanRoot, "app");
 
   const script = `#!/bin/sh
-# strip leading hard-coded --config <path> pair
-if [ "$1" = "--config" ]; then shift 2; fi
-if [ "$1" = "purge" ]; then rm -rf "$2"; exit 0; fi
-if [ "$1" = "lsf" ]; then
+if [ "$1" = "--config" ]; then
+  shift 2
+fi
+command="$1"
+if [ "$command" = "purge" ]; then rm -rf "$2"; exit 0; fi
+if [ "$command" = "lsf" ]; then
   case "$*" in
     *--dirs-only*)
-      path="$2"
+      path="$1"
       [ -d "$path" ] && find "$path" -mindepth 1 -maxdepth 1 -type d -printf '%f\\n'
       exit 0 ;;
   esac
 fi
-if [ "$1" = "lsl" ]; then
+if [ "$command" = "lsl" ]; then
   case "$*" in
     *retry-me.zip*)
       case "$*" in
@@ -50,11 +52,11 @@ if [ "$1" = "lsl" ]; then
   esac
   echo "present"; exit 0
 fi
-if [ "$1" = "moveto" ]; then
+if [ "$command" = "moveto" ]; then
   case "$*" in *retry-me.zip*) touch "${retryRestored}";; esac
   exit 0
 fi
-if [ "$1" = "lsf" ]; then
+if [ "$command" = "lsf" ]; then
   case "$*" in
     *Rclone-Extractor-tmp*) echo "./big.bin;100000"; exit 0 ;;
   esac
@@ -68,7 +70,7 @@ if [ "$1" = "lsf" ]; then
   echo "./app/legacy/old.zip;100000"
   exit 0
 fi
-if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
+if [ "$command" = "archive" ] && [ "$2" = "list" ]; then
   case "$*" in
     *torrent.zip*)
       printf '100 ./a.torrent\\n100 ./b.torrent\\n100 ./c.torrent\\n100 ./d.torrent\\n30720 ./big.bin\\n'
@@ -84,7 +86,7 @@ if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
     *) printf '40000 ./big.bin\\n'; exit 0 ;;
   esac
 fi
-if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then
+if [ "$command" = "archive" ] && [ "$2" = "extract" ]; then
   mkdir -p "$4"
   echo extracted > "$4/resumable-data"
   case "$3" in
@@ -97,10 +99,11 @@ if [ "$1" = "archive" ] && [ "$2" = "extract" ]; then
 fi
 exit 0
 `;
-  const binPath = join(binDir, "rclone");
+  const binPath = join(binDir, "rclonex");
   writeFileSync(binPath, script);
   chmodSync(binPath, 0o755);
   process.env.PATH = `${binDir}:${process.env.PATH}`;
+  process.env.RCLONEX_BIN = binPath;
 
   db = await import("../src/db");
   await db.initDb();
@@ -158,20 +161,20 @@ test("skipped archives are not extracted", async () => {
       kind: "extract",
     });
     expect(
-      lines.some((line) => line.includes("$ rclone archive extract")),
+      lines.some((line) => line.includes("$ ") && line.includes("rclonex archive extract")),
       `${row.path} should not have been extracted`,
     ).toBe(false);
   }
 });
 
-test("run log and error log include the active rclone command", async () => {
+test("run log and error log include the active RcloneX command", async () => {
   const main = await readAll({
     scope: "run",
     refId: engineState.runId,
     kind: "main",
   });
   expect(
-    main.some((line) => line.includes("$ rclone") && line.includes("lsf")),
+    main.some((line) => line.includes("$ ") && line.includes("rclonex") && line.includes("lsf")),
   ).toBe(true);
 
   const errors = await readAll({
@@ -291,7 +294,7 @@ test("archive log separates each command with a marker", async () => {
     refId: Number(row!.id),
     kind: "extract",
   });
-  expect(lines.filter((line) => line.includes("$ [") && line.includes("rclone")).length).toBeGreaterThanOrEqual(3);
+  expect(lines.filter((line) => line.includes("$ [") && line.includes("rclonex")).length).toBeGreaterThanOrEqual(3);
   expect(lines.some((line) => line.includes("---"))).toBe(true);
 });
 
@@ -304,7 +307,7 @@ test("promote command excludes the tmp workspace from the destination", async ()
   expect(
     main.some(
       (line) =>
-        line.includes("$ rclone") &&
+        line.includes("$ ") && line.includes("rclonex") &&
         line.includes("move") &&
         line.includes("--exclude") &&
         line.includes("/.Rclone-Extractor-tmp/**"),
@@ -321,7 +324,7 @@ test("successful extraction data is purged after promotion", async () => {
   expect(
     main.some(
       (line) =>
-        line.includes("$ rclone") &&
+        line.includes("$ ") && line.includes("rclonex") &&
         line.includes("purge") &&
         line.includes("/.Rclone-Extractor-tmp/extrated-data/"),
     ),

@@ -8,6 +8,8 @@ import { tmp_dir } from "./tmpdir";
 import { app_dir_setting_key } from "./appdir";
 import { extra_flag_fields } from "./extraflags";
 import {
+  archive_type_groups,
+  archive_types_all,
   parseSelectedArchiveTypes,
   supported_archive_types,
 } from "./archive";
@@ -103,20 +105,23 @@ function toggleRow(
 
 function archiveTypesRow(raw: string | null): string {
   const picked = parseSelectedArchiveTypes(raw);
-  const items = supported_archive_types
-    .map(
-      (t) =>
-        `<label class="check archive-type"><input type="checkbox" name="archive_types" value="${esc(t)}"${picked.has(t) ? " checked" : ""}> <code>${esc(t)}</code></label>`,
-    )
-    .join("");
+  const allSelected = picked.size === supported_archive_types.length;
+  const groups = archive_type_groups.map((group, index) => {
+    const items = group.types.map((type) => {
+      const selected = picked.has(type);
+      return `<label class="check archive-type"><input type="checkbox" name="archive_types" value="${esc(type)}"${selected && !allSelected ? " checked" : ""}${allSelected ? " disabled" : ""}> <code>${esc(type)}</code></label>`;
+    }).join("");
+    return `<fieldset class="archive-type-group"><legend>${esc(group.label)}</legend><div class="archive-type-list">${items}</div></fieldset>`;
+  }).join("");
   return `<div class="setting archive-types">
     <div class="setting-head">
       <div class="setting-info">
-        <span class="setting-label">Archive types <code class="setting-key">archive_types</code> ${info("Only files ending in a selected type are queued. One or more may be selected; everything is selected by default.", "Archive types")}</span>
-        <span class="setting-value">${picked.size} of ${supported_archive_types.length} selected</span>
+        <span class="setting-label">Archive types <code class="setting-key">archive_types</code> ${info("Choose all supported archive types or select specific file suffixes.", "Archive types")}</span>
+        <span class="setting-value">${allSelected ? "All types" : `${picked.size} of ${supported_archive_types.length} selected`}</span>
       </div>
     </div>
-    <div class="archive-type-list">${items}</div>
+    <label class="check archive-types-all"><input type="checkbox" name="archive_types_all" value="${esc(archive_types_all)}"${allSelected ? " checked" : ""} aria-controls="archive-type-groups"> All types</label>
+    <div id="archive-type-groups" class="archive-type-groups" aria-label="Archive types by format">${groups}</div>
   </div>`;
 }
 

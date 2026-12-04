@@ -1,6 +1,6 @@
 import { test, expect, beforeAll } from "bun:test";
 import { configForm } from "../src/views";
-import { supported_archive_types } from "../src/archive";
+import { archive_type_groups, supported_archive_types } from "../src/archive";
 
 let form: string;
 
@@ -19,15 +19,17 @@ test("Behaviour exposes only the Archive listing toggle", () => {
   expect(form).not.toContain("Regenerate listing");
 });
 
-test("Archive types selects every supported type by default", () => {
+test("Archive types defaults to all and leaves grouped details accessible", () => {
   const inputs = [
-    ...form.matchAll(/<input type="checkbox" name="archive_types" value="([^"]+)"( checked)?>/g),
+    ...form.matchAll(/<input type="checkbox" name="archive_types" value="([^"]+)"( checked)?( disabled)?>/g),
   ];
+  expect(form).toContain('name="archive_types_all" value="all" checked');
   expect(inputs.length).toBe(supported_archive_types.length);
   expect(new Set(inputs.map((m) => m[1]))).toEqual(new Set(supported_archive_types));
-  expect(inputs.every((m) => m[2] === " checked")).toBe(true);
-  expect(form).toContain(`${supported_archive_types.length} of ${supported_archive_types.length} selected`);
+  expect(inputs.every((m) => !m[2] && m[3] === " disabled")).toBe(true);
+  for (const group of archive_type_groups) expect(form).toContain(`<legend>${group.label}</legend>`);
+  expect(form).toContain('id="archive-type-groups"');
+  expect(form).toContain("All types");
   const selection = form.slice(form.indexOf(">Selection<"), form.indexOf(">Processing<"));
   expect(selection).toContain('name="archive_types"');
 });
-

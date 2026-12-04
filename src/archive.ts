@@ -1,27 +1,31 @@
 import { baseNameOf } from "./domain";
 
-const supported = [
-  ".tar.gz",
-  ".tar.bz2",
-  ".tar.lz4",
-  ".tar.xz",
-  ".tar.zst",
-  ".tar.br",
-  ".tar.sz",
-  ".tar.mz",
-  ".tar.lz",
-  ".tgz",
-  ".taz",
-  ".tb2",
-  ".tbz",
-  ".tbz2",
-  ".tz2",
-  ".txz",
-  ".tzst",
-  ".zip",
-  ".tar",
+export const archive_type_groups = [
+  {
+    label: "TAR",
+    types: [
+      ".tar", ".tar.gz", ".tgz", ".taz", ".tar.bz2", ".tb2", ".tbz", ".tbz2",
+      ".tz2", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.lz", ".tar.lz4",
+      ".tar.br", ".tar.sz", ".tar.mz",
+    ],
+  },
+  { label: "ZIP", types: [".zip", ".zipx"] },
+  { label: "7-Zip", types: [".7z"] },
+  { label: "RAR", types: [".rar"] },
+  { label: "Disk images", types: [".iso", ".dmg", ".qcow2", ".vdi", ".vhd", ".vhdx", ".vmdk"] },
+  { label: "Filesystems", types: [".apfs", ".cramfs", ".ext", ".fat", ".hfs", ".ntfs", ".squashfs", ".udf"] },
+  {
+    label: "Other",
+    types: [
+      ".ar", ".arj", ".cab", ".chm", ".cpio", ".gpt", ".ihex", ".lha", ".lzh",
+      ".lzma", ".mbr", ".msi", ".nsis", ".rpm", ".uefi", ".wim", ".xar", ".z",
+    ],
+  },
 ] as const;
-const rclonex_supported = [".rar", ".7z", ".iso"] as const;
+
+export type ArchiveType = (typeof archive_type_groups)[number]["types"][number];
+export const supported_archive_types = archive_type_groups.flatMap((group) => group.types) as readonly ArchiveType[];
+export const archive_types_all = "all" as const;
 
 export type MultiVolume = { kind: "rar" | "7z"; index: number };
 
@@ -42,21 +46,6 @@ export function multiVolumePart(name: string): MultiVolume | null {
   if (m) return { kind: "rar", index: 100 + Number(m[2]) };
   return null;
 }
-
-/** True for formats only rclonex can extract (first multivolume part only). */
-export function isRclonexFormat(name: string): boolean {
-  const lower = name.toLowerCase();
-  const mv = multiVolumePart(lower);
-  if (mv) {
-    return mv.index === 1;
-  }
-  return rclonex_supported.some((suffix) => lower.endsWith(suffix));
-}
-
-
-export type ArchiveType = (typeof supported)[number] | (typeof rclonex_supported)[number];
-
-export const supported_archive_types: readonly ArchiveType[] = [...supported, ...rclonex_supported];
 
 export function isSupportedArchiveType(value: unknown): value is ArchiveType {
   return typeof value === "string" && (supported_archive_types as readonly string[]).includes(value);
@@ -82,14 +71,12 @@ export function parseSelectedArchiveTypes(raw: unknown): Set<ArchiveType> {
   } catch {
     return all();
   }
-  if (!Array.isArray(value)) return all();
+  if (value === archive_types_all || !Array.isArray(value)) return all();
   return new Set(value.filter(isSupportedArchiveType));
 }
 
 export function isSupported(name: string): boolean {
-  const lower = name.toLowerCase();
-  if (supported.some((suffix) => lower.endsWith(suffix))) return true;
-  return isRclonexFormat(name);
+  return archiveTypeOf(name) !== null || isArchiveVolumePart(name);
 }
 
 /** One logical multivolume set; `first` marks the volume that gets queued. */
@@ -142,7 +129,7 @@ export function parseArchiveParts(raw: unknown): string[] {
 }
 
 /**
- * Glob patterns for `rclone lsf --include` matching the names
+ * Glob patterns for `rclonex lsf --include` matching the names
  * {@link isSupported} accepts (case-insensitively, with --ignore-case).
  * Multivolume volumes are matched broadly (`.7z.NNN`; `.partN.rar` via
  * `*.rar`) because globs cannot express "zero or more padding then 1";
@@ -150,17 +137,14 @@ export function parseArchiveParts(raw: unknown): string[] {
  * so they can be attached to their first volume, but are never queued.
  */
 export function archiveIncludePatterns(): string[] {
-  return [
-    ...supported.map((suffix) => `*${suffix}`),
-    "*.rar",
-    "*.7z",
+  return [...new Set([
+    ...supported_archive_types.map((suffix) => `*${suffix}`),
     "*.7z.[0-9][0-9][0-9]",
-    "*.iso",
     "*.r[0-9][0-9]",
-  ];
+  ])];
 }
 
-const stem_suffixes = [...supported, ...rclonex_supported];
+const stem_suffixes = supported_archive_types;
 
 // Marker patterns to strip for multivolume stems, e.g. "x.part01.rar" -> "x".
 const mv_markers = [/\.part\d+\.rar$/i, /\.7z\.\d{3}$/i, /\.r\d{2}$/i];
@@ -187,7 +171,7 @@ export function stem(name: string): string {
   return sanitizeStem(base);
 }
 
-// The stem becomes a path segment passed to rclone. Collapse anything that
+// The stem becomes a path segment passed to rclonex. Collapse anything that
 // could traverse or produce a degenerate directory name onto "x".
 function sanitizeStem(s: string): string {
   const t = s.replace(/[\\/]/g, "_").replace(/\0/g, "").trim();
@@ -236,7 +220,7 @@ export function normalizeRel(p: string): string {
 }
 
 /**
- * True for paths that are safe to pass to rclone under `<root>/<rel>`:
+ * True for paths that are safe to pass to rclonex under `<root>/<rel>`:
  * non-empty, not absolute, no `.`/`..`/empty segments. Anything from a
  * remote listing must pass this before it reaches extract/promote.
  */

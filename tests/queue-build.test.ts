@@ -36,13 +36,10 @@ if [ "$1" = "archive" ] && [ "$2" = "list" ]; then
 fi
 exit 0
 `;
-  for (const name of ["rclone", "rclonex"]) {
-    const path = join(binDir, name);
-    writeFileSync(path, script, { mode: 0o755 });
-    chmodSync(path, 0o755);
-  }
+  const binPath = join(binDir, "rclonex");
+  writeFileSync(binPath, script, { mode: 0o755 });
+  chmodSync(binPath, 0o755);
   process.env.PATH = `${binDir}:${process.env.PATH}`;
-  process.env.RCLONE_BIN = join(binDir, "rclone");
   process.env.RCLONEX_BIN = join(binDir, "rclonex");
 
   db = await import("../src/db");

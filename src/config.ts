@@ -18,7 +18,6 @@ export const APP_PASSWORD = process.env.APP_PASSWORD ?? "";
 export const SECRET_KEY = process.env.SECRET_KEY ?? "";
 export const DATABASE_URL = process.env.DATABASE_URL ?? "";
 export const RCLONE_CONF = process.env.RCLONE_CONF ?? "";
-export const RCLONE_BIN = process.env.RCLONE_BIN ?? "rclone";
 export const RCLONEX_BIN = process.env.RCLONEX_BIN ?? "rclonex";
 // Max connections this app opens to Postgres. Keep it small: the remote
 // service caps total connections and reserves slots for superusers.
