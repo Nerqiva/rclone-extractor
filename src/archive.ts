@@ -20,10 +20,8 @@ const supported = [
   ".tzst",
   ".zip",
   ".tar",
-];
-// RcloneX (Nerqiva/rclonex) adds these to `archive extract`; upstream rclone
-// does not know them. RcloneX is always enabled, so they are always queued.
-const rclonex_supported = [".rar", ".7z", ".iso"];
+] as const;
+const rclonex_supported = [".rar", ".7z", ".iso"] as const;
 
 export type MultiVolume = { kind: "rar" | "7z"; index: number };
 
@@ -53,6 +51,39 @@ export function isRclonexFormat(name: string): boolean {
     return mv.index === 1;
   }
   return rclonex_supported.some((suffix) => lower.endsWith(suffix));
+}
+
+
+export type ArchiveType = (typeof supported)[number] | (typeof rclonex_supported)[number];
+
+export const supported_archive_types: readonly ArchiveType[] = [...supported, ...rclonex_supported];
+
+export function isSupportedArchiveType(value: unknown): value is ArchiveType {
+  return typeof value === "string" && (supported_archive_types as readonly string[]).includes(value);
+}
+
+export function archiveTypeOf(name: string): ArchiveType | null {
+  const lower = name.toLowerCase();
+  const mv = multiVolumePart(lower);
+  if (mv) return mv.index === 1 ? (mv.kind === "rar" ? ".rar" : ".7z") : null;
+  let best: ArchiveType | null = null;
+  for (const suffix of supported_archive_types) {
+    if (lower.endsWith(suffix) && (best === null || suffix.length > best.length)) best = suffix;
+  }
+  return best;
+}
+
+export function parseSelectedArchiveTypes(raw: unknown): Set<ArchiveType> {
+  const all = () => new Set(supported_archive_types);
+  if (typeof raw !== "string" || raw.trim() === "") return all();
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return all();
+  }
+  if (!Array.isArray(value)) return all();
+  return new Set(value.filter(isSupportedArchiveType));
 }
 
 export function isSupported(name: string): boolean {

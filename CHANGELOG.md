@@ -11,7 +11,22 @@ to `main`.
 
 ## [Unreleased]
 
+### Added
+- **Archive types filter.** The Configuration page has a new **Archive types**
+  setting in Selection: one checkbox per supported archive type, everything
+  selected by default, one or more may be chosen, and at least one is required.
+  Only files ending in a selected type are queued; multivolume sets map to
+  `.rar` / `.7z`. Stored as `archive_types` (JSON array of suffixes); applies
+  on the next run without a new listing; explicitly retried archives are not
+  filtered. A file already queued keeps its type regardless of later changes.
+
 ### Changed
+- **Configuration page regrouped.** Related options are grouped together:
+  Connection, Extra flags, Selection (incl. Archive types, size limits, sort),
+  new Processing section (Concurrency, Retry cooldown, Inspection delay,
+  Archive listing; moved out of Selection/Extract/Behaviour), Extract,
+  RcloneX (incl. Archive buffer; the separate Advanced section is removed).
+  The **Behaviour** section is renamed to **Processing**.
 - **Maintenance is one "Clear Everything" button.** The Configuration page
   Maintenance section drops Clear queues, Clear logs and Clear tmp directory;
   the single **Clear Everything** action wipes queue, history, logs, errors,

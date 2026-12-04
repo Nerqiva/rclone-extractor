@@ -249,7 +249,7 @@ COOKIE_SECURE=1                        # 1 = session cookie HTTPS-only (default)
 TRUST_PROXY=0                          # 1 = trust X-Forwarded-For/X-Real-IP for login throttling; set only behind a proxy
 ```
 
-> The remaining settings (`scan_root`, the per-command `*_extra_flags` fields,
+> The remaining settings (`scan_root`, `archive_types`, the per-command `*_extra_flags` fields,
 > `queue_max`, `concurrency`, `max_archive_size`, `min_archive_size`, `sort_by`,
 > `sort_dir`, `rclone_extractor_app_dir`, `reuse_archive_listing`) are
 > configured on the **Configuration** page and stored in the database. See the
@@ -267,7 +267,7 @@ are stored immediately but apply from the **next run**. The running task
 is not affected. Specifically:
 
 - Everything the run uses is read once at its start and kept for its whole
-  lifetime (`scan_root`, limits, sort order, `concurrency`,
+  lifetime (`scan_root`, `archive_types`, limits, sort order, `concurrency`,
   `rclone_extractor_app_dir`, `tmp_dir`, `reuse_archive_listing`,
   all RcloneX settings, and every `*_extra_flags` field).
   Crash recovery reads `rclone_extractor_app_dir` from the saved run row, so a
@@ -342,6 +342,7 @@ the job card shows **Skipping…**, so a later poll does not bring the button ba
 | Setting | Description |
 |---|---|
 | `scan_root` | Full local path or configured rclone remote path to scan, e.g. `s3:bucket/archives` or `/data/in`. Runs are refused until it is set and valid. |
+| `archive_types` | Supported archive types eligible for the queue. Stored as a JSON array of suffixes; every supported type is selected by default, one or more may be selected, and at least one is required. A file is queued only if its name ends in a selected type (case-insensitive); multivolume sets map to `.rar` / `.7z`. Unknown types are rejected. Changing the selection takes effect on the next run without a new listing; explicitly retried archives are not filtered. |
 | `lsf_extra_flags` | Extra flags for `rclone lsf` (scan listing and temp-dir listing). |
 | `rclonex_extract_extra_flags` | Extra flags for `rclonex archive extract`. Password and window flags are configured separately. |
 | `move_extra_flags` | Extra flags for `rclone move` (promotion). |

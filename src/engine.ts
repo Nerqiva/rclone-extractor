@@ -63,7 +63,9 @@ import {
   stem,
   isSafeRel,
   archiveVolumeOf,
+  archiveTypeOf,
   parseArchiveParts,
+  parseSelectedArchiveTypes,
   type SkipReason,
 } from "./archive";
 
@@ -1312,11 +1314,16 @@ async function runEngineBody(): Promise<void> {
     );
     const retryPaths = new Set(retryRows.map((row) => row.path));
 
+    const selectedArchiveTypes = parseSelectedArchiveTypes(cfg["archive_types"]);
     const candidates = items
       .filter((item) => !retryPaths.has(item.path))
       .filter((item) => !excludedStatuses.has(item.status))
       .filter((item) => (maxArchiveSize > 0 ? item.size <= maxArchiveSize : true))
       .filter((item) => (minArchiveSize > 0 ? item.size >= minArchiveSize : true))
+      .filter((item) => {
+        const type = archiveTypeOf(item.path);
+        return type !== null && selectedArchiveTypes.has(type);
+      })
       .filter((item) => {
         const volume = archiveVolumeOf(item.path);
         return !volume || volume.first;

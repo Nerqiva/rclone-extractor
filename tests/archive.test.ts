@@ -1,6 +1,10 @@
 import { test, expect } from "bun:test";
 import {
   isSupported,
+  supported_archive_types,
+  isSupportedArchiveType,
+  archiveTypeOf,
+  parseSelectedArchiveTypes,
   stem,
   normalizeRel,
   createArchiveStats,
@@ -152,4 +156,57 @@ test("isSafeRel rejects backslash traversal and control characters", () => {
   expect(isSafeRel("dir\nwith/newline.zip")).toBe(false);
   expect(isSafeRel("dir\rcarriage.zip")).toBe(false);
   expect(isSafeRel("dir/tab\there.zip")).toBe(false);
+});
+
+test("supported_archive_types lists every selectable type once, lowercase", () => {
+  expect(supported_archive_types.length).toBeGreaterThan(0);
+  expect(new Set(supported_archive_types).size).toBe(supported_archive_types.length);
+  for (const t of supported_archive_types) expect(t.toLowerCase()).toBe(t);
+  for (const t of [".tar.gz", ".zip", ".tar", ".rar", ".7z", ".iso"])
+    expect(supported_archive_types as readonly string[]).toContain(t);
+  for (const t of supported_archive_types) expect(isSupported(`x${t}`)).toBe(true);
+});
+
+test("isSupportedArchiveType narrows unknown values", () => {
+  expect(isSupportedArchiveType(".zip")).toBe(true);
+  expect(isSupportedArchiveType(".rar")).toBe(true);
+  expect(isSupportedArchiveType(".gz")).toBe(false);
+  expect(isSupportedArchiveType("")).toBe(false);
+  expect(isSupportedArchiveType(null)).toBe(false);
+  expect(isSupportedArchiveType(42)).toBe(false);
+});
+
+test("archiveTypeOf reports the queued type, case-insensitively, longest suffix first", () => {
+  expect(archiveTypeOf("x.ZIP")).toBe(".zip");
+  expect(archiveTypeOf("a/x.tar.gz")).toBe(".tar.gz");
+  expect(archiveTypeOf("x.tgz")).toBe(".tgz");
+  expect(archiveTypeOf("x.rar")).toBe(".rar");
+  expect(archiveTypeOf("x.7z")).toBe(".7z");
+  expect(archiveTypeOf("x.iso")).toBe(".iso");
+  expect(archiveTypeOf("x.tar")).toBe(".tar");
+  expect(archiveTypeOf("x.zip.001")).toBeNull();
+  expect(archiveTypeOf("x.txt")).toBeNull();
+  expect(archiveTypeOf("s.part1.rar")).toBe(".rar");
+  expect(archiveTypeOf("s.part2.rar")).toBeNull();
+  expect(archiveTypeOf("s.part01.rar")).toBe(".rar");
+  expect(archiveTypeOf("s.r00")).toBeNull();
+  expect(archiveTypeOf("s.7z.001")).toBe(".7z");
+  expect(archiveTypeOf("s.7z.002")).toBeNull();
+  expect(archiveTypeOf("s.7z.01")).toBeNull();
+});
+
+test("parseSelectedArchiveTypes defaults to all, keeps explicit empty, drops unknown", () => {
+  const all = new Set(supported_archive_types);
+  expect(parseSelectedArchiveTypes(null)).toEqual(all);
+  expect(parseSelectedArchiveTypes(undefined)).toEqual(all);
+  expect(parseSelectedArchiveTypes("")).toEqual(all);
+  expect(parseSelectedArchiveTypes("   ")).toEqual(all);
+  expect(parseSelectedArchiveTypes("not json")).toEqual(all);
+  expect(parseSelectedArchiveTypes('"x"')).toEqual(all);
+  expect(parseSelectedArchiveTypes('{"a":1}')).toEqual(all);
+  expect(parseSelectedArchiveTypes("[]")).toEqual(new Set());
+  expect(parseSelectedArchiveTypes('[".zip",".rar",".nope",1,null]')).toEqual(
+    new Set([".zip", ".rar"]),
+  );
+  expect(parseSelectedArchiveTypes(JSON.stringify(supported_archive_types))).toEqual(all);
 });

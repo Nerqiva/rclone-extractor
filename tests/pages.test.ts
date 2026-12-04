@@ -1,5 +1,6 @@
 import { test, expect, beforeAll } from "bun:test";
 import { configForm } from "../src/views";
+import { supported_archive_types } from "../src/archive";
 
 let form: string;
 
@@ -17,3 +18,16 @@ test("Behaviour exposes only the Archive listing toggle", () => {
   expect(form).not.toContain("/config/listing-regenerate");
   expect(form).not.toContain("Regenerate listing");
 });
+
+test("Archive types selects every supported type by default", () => {
+  const inputs = [
+    ...form.matchAll(/<input type="checkbox" name="archive_types" value="([^"]+)"( checked)?>/g),
+  ];
+  expect(inputs.length).toBe(supported_archive_types.length);
+  expect(new Set(inputs.map((m) => m[1]))).toEqual(new Set(supported_archive_types));
+  expect(inputs.every((m) => m[2] === " checked")).toBe(true);
+  expect(form).toContain(`${supported_archive_types.length} of ${supported_archive_types.length} selected`);
+  const selection = form.slice(form.indexOf(">Selection<"), form.indexOf(">Processing<"));
+  expect(selection).toContain('name="archive_types"');
+});
+

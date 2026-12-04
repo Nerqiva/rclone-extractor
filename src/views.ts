@@ -7,6 +7,10 @@ import { APP_PASSWORD, RCLONE_CONF } from "./config";
 import { tmp_dir } from "./tmpdir";
 import { app_dir_setting_key } from "./appdir";
 import { extra_flag_fields } from "./extraflags";
+import {
+  parseSelectedArchiveTypes,
+  supported_archive_types,
+} from "./archive";
 
 function queueToggleButton(): string {
   const queued = [...engineState.jobs.values()].filter((j) => j.status === "queued").length;
@@ -95,6 +99,25 @@ function toggleRow(
     <span class="toggle-control"><input type="checkbox" name="${esc(name)}"${checked ? " checked" : ""}><span class="toggle-track" aria-hidden="true"></span></span>
     <span class="setting-label">${esc(label)} <code class="setting-key">${esc(name)}</code> ${info(desc, label)}</span>
   </label>`;
+}
+
+function archiveTypesRow(raw: string | null): string {
+  const picked = parseSelectedArchiveTypes(raw);
+  const items = supported_archive_types
+    .map(
+      (t) =>
+        `<label class="check archive-type"><input type="checkbox" name="archive_types" value="${esc(t)}"${picked.has(t) ? " checked" : ""}> <code>${esc(t)}</code></label>`,
+    )
+    .join("");
+  return `<div class="setting archive-types">
+    <div class="setting-head">
+      <div class="setting-info">
+        <span class="setting-label">Archive types <code class="setting-key">archive_types</code> ${info("Only files ending in a selected type are queued. One or more may be selected; everything is selected by default.", "Archive types")}</span>
+        <span class="setting-value">${picked.size} of ${supported_archive_types.length} selected</span>
+      </div>
+    </div>
+    <div class="archive-type-list">${items}</div>
+  </div>`;
 }
 
 function section(title: string, body: string): string {
@@ -193,29 +216,12 @@ export async function configForm(note = ""): Promise<string> {
   )}
   ${section(
     "Selection",
+    archiveTypesRow(s.archive_types ?? null) +
     settingRow(
       "Queue limit",
       s.queue_max ?? "500",
       `<label class="field"><input type="number" name="queue_max" min="1" value="${esc(s.queue_max ?? "500")}" aria-label="Queue limit"></label>`,
       { key: "queue_max", desc: "Maximum number of archives queued per run." },
-    ) +
-    settingRow(
-      "Concurrency",
-      s.concurrency ?? "1",
-      `<label class="field"><input type="number" name="concurrency" min="1" max="${max_concurrency}" step="1" value="${esc(s.concurrency ?? "1")}" aria-label="Concurrency"></label>`,
-      {
-        key: "concurrency",
-        desc: `Archives processed at the same time (1 to ${max_concurrency}). The scan and queue stay serial. Applies from the current run.`,
-      },
-    ) +
-    settingRow(
-      "Retry cooldown",
-      `${s.retry_cooldown_seconds ?? "60"} s`,
-      `<label class="field"><input type="number" name="retry_cooldown_seconds" min="0" max="86400" step="1" value="${esc(s.retry_cooldown_seconds ?? "60")}" aria-label="Retry cooldown"></label>`,
-      {
-        key: "retry_cooldown_seconds",
-        desc: "Wait before retrying a failed extract or move. Each retry doubles the wait (default 60s).",
-      },
     ) +
     settingRow(
       "Smallest archive",
@@ -269,6 +275,39 @@ export async function configForm(note = ""): Promise<string> {
     ),
   )}
   ${section(
+    "Processing",
+    settingRow(
+      "Concurrency",
+      s.concurrency ?? "1",
+      `<label class="field"><input type="number" name="concurrency" min="1" max="${max_concurrency}" step="1" value="${esc(s.concurrency ?? "1")}" aria-label="Concurrency"></label>`,
+      {
+        key: "concurrency",
+        desc: `Archives processed at the same time (1 to ${max_concurrency}). The scan and queue stay serial. Applies from the current run.`,
+      },
+    ) +
+    settingRow(
+      "Retry cooldown",
+      `${s.retry_cooldown_seconds ?? "60"} s`,
+      `<label class="field"><input type="number" name="retry_cooldown_seconds" min="0" max="86400" step="1" value="${esc(s.retry_cooldown_seconds ?? "60")}" aria-label="Retry cooldown"></label>`,
+      {
+        key: "retry_cooldown_seconds",
+        desc: "Wait before retrying a failed extract or move. Each retry doubles the wait (default 60s).",
+      },
+    ) +
+    settingRow(
+      "Inspection delay",
+      (s.inspection_delay_minutes ?? "10") === "0"
+        ? "in-flight check disabled"
+        : `${s.inspection_delay_minutes ?? "10"} min`,
+      `<label class="field"><input type="number" name="inspection_delay_minutes" min="0" max="1440" step="1" value="${esc(s.inspection_delay_minutes ?? "10")}" aria-label="Inspection delay"></label>`,
+      {
+        key: "inspection_delay_minutes",
+        desc: "Minutes after extraction starts before checking the temp tree. A matching dump is auto-skipped; 0 disables this in-flight check only. The post-extraction inspection always runs.",
+      },
+    ) +
+    toggleRow("reuse_archive_listing", "Archive listing", (s.reuse_archive_listing ?? "1") === "1", "On: reuse the listing stored for this scan root. Off: build a fresh listing at the next run."),
+  )}
+  ${section(
     "Extract",
     settingRow(
       "Extract to",
@@ -281,22 +320,7 @@ export async function configForm(note = ""): Promise<string> {
       s[app_dir_setting_key] || "not set",
       `<label class="field"><input type="text" name="${app_dir_setting_key}" value="${esc(s[app_dir_setting_key] ?? "")}" placeholder="/local/path or remote:path" aria-label="App directory"></label>`,
       { key: app_dir_setting_key, desc: "Full path for categorized archives: /local/path or remote:path. Each archive keeps its path relative to the scan root under its category." },
-    ) +
-    settingRow(
-      "Inspection delay",
-      (s.inspection_delay_minutes ?? "10") === "0"
-        ? "in-flight check disabled"
-        : `${s.inspection_delay_minutes ?? "10"} min`,
-      `<label class="field"><input type="number" name="inspection_delay_minutes" min="0" max="1440" step="1" value="${esc(s.inspection_delay_minutes ?? "10")}" aria-label="Inspection delay"></label>`,
-      {
-        key: "inspection_delay_minutes",
-        desc: "Minutes after extraction starts before checking the temp tree. A matching dump is auto-skipped; 0 disables this in-flight check only. The post-extraction inspection always runs.",
-      },
     ),
-  )}
-  ${section(
-    "Behaviour",
-    toggleRow("reuse_archive_listing", "Archive listing", (s.reuse_archive_listing ?? "1") === "1", "On: reuse the listing stored for this scan root. Off: build a fresh listing at the next run."),
   )}
   ${section(
     "RcloneX",
@@ -307,10 +331,7 @@ export async function configForm(note = ""): Promise<string> {
         <input class="check-input" type="password" name="rclonex_archive_password" placeholder="${s.rclonex_archive_password ? "leave blank to keep stored" : "not set"}" autocomplete="new-password" aria-label="Archive password">
         <button type="button" class="btn small" hx-post="/config/rclonex-clear" hx-target="#config-form" hx-swap="outerHTML" data-confirm="Clear stored archive password?|Clear password"><span class="spinner" aria-hidden="true"></span>Clear</button>
       </span>
-    </div>`,
-  )}
-  ${section(
-    "Advanced",
+    </div>` +
     settingRow(
       "Archive buffer",
       bufferOff ? "rclonex default" : formatSizeLimit(bufferBytes),

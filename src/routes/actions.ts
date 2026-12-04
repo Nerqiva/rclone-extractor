@@ -25,6 +25,7 @@ import { loadTmpDirSettings } from "../tmpsweep";
 import { app_dir_setting_key, parseAppDir, type AppDirSpec } from "../appdir";
 import { requestReviewDecision } from "../db";
 import { setArchiveStatus } from "../listing";
+import { supported_archive_types } from "../archive";
 import { readPasswordRows, renderPasswordList } from "../passwordrows";
 import { controlsFragment, configForm, queueSkipButton } from "../views";
 import { progressPanel } from "./dashboard";
@@ -296,6 +297,17 @@ actions.post("/config", async (c) => {
       toastTriggerHeaders(message, "err"),
     );
   }
+
+  const submittedTypes = new Set(form.getAll("archive_types").map(String));
+  const selectedArchiveTypes = supported_archive_types.filter((t) => submittedTypes.has(t));
+  if (selectedArchiveTypes.length === 0) {
+    const msg = "Select at least one archive type.";
+    return c.html(
+      await configForm(`<p class="note err">${esc(msg)}</p>`),
+      200,
+      toastTriggerHeaders(msg, "err"),
+    );
+  }
   let storedTmpDir: string | undefined;
   if (tmpRaw !== undefined) {
     const spec = tmpRaw
@@ -486,6 +498,7 @@ actions.post("/config", async (c) => {
   if (minArchiveSizeStored !== undefined) {
     await setSetting("min_archive_size", minArchiveSizeStored);
   }
+  await setSetting("archive_types", JSON.stringify(selectedArchiveTypes));
   if (concurrencyStored !== undefined) {
     await setSetting("concurrency", concurrencyStored);
     // Apply the new concurrency immediately if a run is in progress

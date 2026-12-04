@@ -3,6 +3,7 @@ import { extra_flag_fields } from "../extraflags";
 import { encrypt, decrypt, isEncrypted, encryptionEnabled } from "../crypto";
 import { SqliteStore } from "./sqlite";
 import { PostgresStore } from "./postgres";
+import { supported_archive_types } from "../archive";
 
 export interface Store {
   backend(): "sqlite" | "postgres";
@@ -23,6 +24,7 @@ export const store: Store = DATABASE_URL
 
 const defaults: Record<string, string> = {
   scan_root: "",
+  archive_types: JSON.stringify(supported_archive_types),
   ...Object.fromEntries(extra_flag_fields.map((f) => [f.key, ""])),
   queue_max: "500",
   concurrency: "1",

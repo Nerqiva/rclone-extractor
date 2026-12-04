@@ -1887,3 +1887,16 @@ button[disabled] {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+
+.archive-type-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 4px 12px;
+  margin-top: 10px;
+}
+.archive-type-list .check {
+  margin-bottom: 0;
+}
+.archive-type code {
+  font-size: 12px;
+}
