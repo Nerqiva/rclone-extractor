@@ -408,12 +408,13 @@ export async function performRevert(id: number): Promise<RevertResult> {
   }
   const scanRoot = rc.root;
   const ref = { scope: "archive" as const, refId: id, kind: "extract" as const };
-  const pairs = rels.map((r) => ({
-    src: categoryPath(appSpec, category, r),
-    dest: `${scanRoot}/${r}`,
-  }));
-  const moved: typeof pairs = [];
+  let pairs: { src: string; dest: string }[];
+  const moved: { src: string; dest: string }[] = [];
   try {
+    pairs = rels.map((r) => ({
+      src: categoryPath(appSpec, category, r),
+      dest: `${scanRoot}/${r}`,
+    }));
     // Source must be in failed_archives for every part.
     for (const p of pairs) {
       if ((await rc.existsFullPath(p.src)) !== true) {
