@@ -734,9 +734,15 @@ token.
   path previously classified as a torrent or website dump is always
   auto-skipped: those archives were moved into a category and stay excluded
   from later scans.
-- **Start** does not re-queue `failed` archives. Use **Retry failed
-  archives** or a card's **Retry** button on the Errors page to queue them
-  ahead of ordinary work in the active or next run. Stale
+- **Start** does not re-queue `failed` archives. A failed-archives card's
+  **Revert** button (or bulk **Revert all**) moves the archive and its parts
+  with `rclone moveto` from its `failed_archives/(corrupted_archives|other)`
+  category back to its original `<scan_root>/<rel>` location; reverting is
+  rejected if the original location is occupied (no overwrite) or the source
+  is no longer in `failed_archives`. A reverted archive is set
+  `status='queued'`, `error_kind=null`, `retry=TRUE`, keeps its per-archive
+  log and history, and runs ahead of ordinary work in the active or next run;
+  `retry` is reset to `FALSE` once it reaches a terminal outcome. Stale
   `processing` rows are always re-queued on boot/Start. Recovery is
   heartbeat-based: a run is only treated as crashed once its heartbeat
   (`runs.last_touch_at`, bumped while the engine lists, inspects and
@@ -859,9 +865,10 @@ instead of showing the newest one.
   deployments too.
 - The **Errors** page has a **Failed archives** section and one **Skipped
   archives** section covering password-protected, website/torrent dump, tiny
-  and other informational skips. A **Retry failed archives** button and a
-  per-archive **Retry** button queue failed rows ahead of ordinary work in the
-  active or next run. Failed and password
+  and other informational skips. A bulk **Revert all** button and a
+  per-archive **Revert** button move failed rows back to their original
+  locations (`rclone moveto`, rejected if occupied or not in
+  `failed_archives`) ahead of ordinary work in the active or next run. Failed and password
   lists show at most 500 and 200 rows and say when more exist. It has a
   **Copy all** button for a tab-separated summary. Every card shows its Queue
   ID and the stage where it stopped; no error lines are inlined. The inline
@@ -965,14 +972,14 @@ GET  /awaiting-review      pending review decisions (auth)
 POST /awaiting-review/:id/accept  /awaiting-review/:id/reject  (auth)
 GET  /logs/archives-fragment                    (auth, per-run archive rows for the Archives tab)
 GET  /download/run/:id/all                       (auth, run log + errors + every archive log as one .txt)
-POST /run/start  /run/stop  /run/skip  /run/queue-toggle  /run/retry-failed  (auth)
+POST /run/start  /run/stop  /run/skip  /run/queue-toggle  /run/revert-all  (auth)
 POST /config  /config/rclone-clear  /config/rclonex-clear  (auth)
 POST /maintenance/all  (auth)
 GET  /download/run/:id  /download/archive/:id  (auth)
 GET  /download/archive-file/:id                   (auth, streams the archive itself; Range-resumable)
 GET  /download/archive-file/active                (auth, {"active": n} in-flight archive downloads)
 GET  /logs/archive/:id/fragment                   (auth)
-POST /archives/:id/delete  /archives/:id/restore  /archives/:id/retry  (auth)
+POST /archives/:id/delete  /archives/:id/restore  /archives/:id/revert  (auth)
 POST /export  /import                          (auth)
 GET  /healthz              "ok" (no auth)
 GET  /public/*             static files (no auth)

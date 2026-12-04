@@ -11,6 +11,35 @@ to `main`.
 
 ## [Unreleased]
 
+### Changed
+- **Manual Retry replaced by Revert.** The failed-archives card's **Retry**
+  button and **Retry failed archives** bulk action are replaced by **Revert**
+  (per card) and **Revert all** (bulk). Revert moves the archive and its
+  parts with `rclone moveto` from
+  `failed_archives/(corrupted_archives|other)/<rel>` back to its original
+  `<scan_root>/<rel>`, rejects when the original location is already occupied
+  (no overwrite), when the source is no longer in `failed_archives`, when a
+  download is in progress, when the app directory is invalid, or when any
+  stored path is unsafe, and rolls back already-moved parts in reverse on a
+  partial failure. Reverted archives are `status='queued'`,
+  `error_kind=null`, `retry=TRUE`, keep per-archive logs/history, and run
+  ahead of ordinary work; `retry` is reset to `FALSE` on terminal. Priority
+  queue kept, but `retry=TRUE` rows are re-scanned from their original
+  location, not `failed_archives`. Uses the shared confirm modal, CSRF, and
+  HX-Trigger toasts; rejected reverts are logged to run errors, not the
+  archive log; like password moves it applies immediately when idle or is
+  deferred (at most one per archive) to the next per-archive boundary when a
+  run is active, revalidated at drain time, drained at every boundary and at
+  run end single-flight, and discarded on hard stop / app error. No schema
+  change.
+- **Manual retry removal.** `POST /archives/:id/retry` and
+  `POST /run/retry-failed` are removed; `queueFailedArchives`,
+  `RetryQueueResult`, in-run retry injection, `acceptingRetries`,
+  `retryCategory`, and `retryCategory=failed_archives/*` are removed. Kept:
+  `withRetries`, `retryDelays`, `retry_cooldown_seconds`, `maxRetries`, the
+  `retry` DB column and `retry=FALSE` resets, and the generic priority
+  mechanism (`priority`).
+
 ### Added
 - **Category name on every archive card.** The category-move phase now
   names the destination: **Moving to `<category>`**, e.g. `Moving to
