@@ -422,7 +422,10 @@
     body.setAttribute("data-page", String(page));
     if (!quiet) body.innerHTML = '<p class="muted">Loading…</p>';
     fetchText("/dashboard/queue?page=" + encodeURIComponent(String(page)))
-      .then(function (html) { morphInto(body, html || '<p class="muted">Could not load the queue.</p>'); })
+      .then(function (html) {
+        morphInto(body, html || '<p class="muted">Could not load the queue.</p>');
+        if (window.htmx) htmx.process(body);
+      })
       .catch(function () { morphInto(body, '<p class="muted">Could not load the queue.</p>'); });
   }
   document.body.addEventListener("click", function (event) {
@@ -642,6 +645,23 @@
     box.hidden = false;
     setLogToggle(btn, true);
   }
+
+  function refreshOpenArchiveLogs() {
+    var boxes = document.querySelectorAll('.log-viewer[id^="job-log-"], .log-viewer[id^="ar-log-"]');
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i];
+      if (box.hidden) continue;
+      var id = box.id.slice(box.id.lastIndexOf("-") + 1);
+      fetchText("/logs/archive/" + encodeURIComponent(id) + "/fragment?limit=300")
+        .then(function (target) {
+          return function (html) { if (!target.hidden) target.innerHTML = html; };
+        }(box))
+        .catch(function () { /* transient; next tick retries */ });
+    }
+  }
+  registerPoll("archive-logs", refreshOpenArchiveLogs, 2000, function () {
+    return !!document.querySelector('.log-viewer[id^="job-log-"], .log-viewer[id^="ar-log-"]');
+  });
 
   function setLoading(btn, loading) {
     if (!btn) return;

@@ -91,7 +91,7 @@ function errorCard(r: ErrorRow, canRetry = false): string {
   return `<div class="error-card">
         <div class="error-card-head">
           <span class="error-name" title="${esc(r.path)}">${esc(name)}</span>
-          <span class="queue-id">Queue ID #${r.id}</span>
+          <span class="queue-id">Archive ID #${r.id}</span>
           ${stage}${pill(r.error_kind, cls)}${categoryPill(
             categoryForRow({
               status: r.status ?? "failed",

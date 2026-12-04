@@ -272,7 +272,7 @@ function jobCards(jobs: JobView[]): string {
         ${pill(job.status, jobPillClass(job.status))}
         ${categoryPill(job.category)}
         ${partsBadge(job.parts)}
-        <span class="queue-id">Queue ID #${job.id}</span>
+        <span class="queue-id">Archive ID #${job.id}</span>
         ${retryBadge(job.attempt, job.cooldownUntil, true)}
       </div>
       <div class="error-name" title="${esc(job.path)}">${esc(job.name)}</div>
@@ -434,7 +434,7 @@ dashboard.get("/dashboard/queue", (c) => {
     rows.length === 0
       ? `<p class="muted">No archives in the queue.</p>`
       : `<div class="queue-scroll"><table class="queue-table">
-    <thead><tr><th scope="col">Queue ID</th><th scope="col">#</th><th scope="col">Archive</th><th scope="col">Action</th></tr></thead>
+    <thead><tr><th scope="col">ID</th><th scope="col">#</th><th scope="col">Archive</th><th scope="col">Action</th></tr></thead>
     <tbody>${rows
       .map(
         (r) =>

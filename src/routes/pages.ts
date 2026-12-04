@@ -330,7 +330,7 @@ function reviewCard(row: review_row, awaiting: boolean): string {
   return `<div class="card review-card">
     <div class="error-card-head">
       <span class="error-name" title="${esc(row.path)}">${esc(name)}</span>
-      <span class="queue-id">Queue ID #${row.id}</span>
+      <span class="queue-id">Archive ID #${row.id}</span>
       ${status}
     </div>
     <div class="error-path muted">${esc(row.path)}</div>

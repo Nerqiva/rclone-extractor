@@ -72,7 +72,7 @@ export function renderPasswordList(rows: PasswordRow[]): string {
       return `<div class="error-card">
         <div class="error-card-head">
           <span class="error-name" title="${esc(r.path)}">${esc(name)}</span>
-          <span class="queue-id">Queue ID #${id}</span>
+          <span class="queue-id">Archive ID #${id}</span>
           ${r.stage ? stageBadge(r.stage) : ""}
           ${pillMarkup}${categoryMarkup}
         </div>
