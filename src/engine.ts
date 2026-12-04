@@ -401,40 +401,60 @@ export async function performRevert(id: number): Promise<RevertResult> {
     src: categoryPath(appSpec, category, r),
     dest: `${scanRoot}/${r}`,
   }));
-  // Source must be in failed_archives for every part.
-  for (const p of pairs) {
-    if ((await rc.existsFullPath(p.src)) !== true) {
-      return rejected(`Failed-archive source is missing: ${p.src}.`);
-    }
-  }
-  // REJECT if the original location is occupied; never overwrite.
-  for (const p of pairs) {
-    if ((await rc.existsFullPath(p.dest)) !== false) {
-      return rejected(`A file now exists at ${p.dest}. Remove it before reverting.`);
-    }
-  }
   const moved: typeof pairs = [];
-  for (const p of pairs) {
-    const res = await rc.moveToPath(p.src, p.dest, ref);
-    if (res.code !== 0) {
-      const detail =
-        (res.tail || []).slice(-1)[0] ?? res.stderr.trim().split("\n").pop() ?? "unknown error";
-      // A set is one archive: never leave only some of its parts moved.
-      const rollback = [...moved].reverse();
-      let rollbackFailed = false;
-      for (const done of rollback) {
-        const back = await rc.moveToPath(done.dest, done.src, ref);
-        if (back.code !== 0) rollbackFailed = true;
+  try {
+    // Source must be in failed_archives for every part.
+    for (const p of pairs) {
+      if ((await rc.existsFullPath(p.src)) !== true) {
+        return rejected(`Failed-archive source is missing: ${p.src}.`);
       }
-      return rejected(
-        `Revert failed (exit ${res.code}) for ${p.dest}: ${detail}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`,
-      );
     }
-    moved.push(p);
+    // REJECT if the original location is occupied; never overwrite.
+    for (const p of pairs) {
+      if ((await rc.existsFullPath(p.dest)) !== false) {
+        return rejected(`A file now exists at ${p.dest}. Remove it before reverting.`);
+      }
+    }
+    for (const p of pairs) {
+      const res = await rc.moveToPath(p.src, p.dest, ref);
+      if (res.code !== 0) {
+        const detail =
+          (res.tail || []).slice(-1)[0] ?? res.stderr.trim().split("\n").pop() ?? "unknown error";
+        const rollbackFailed = await rollbackMoved(rc, moved, ref);
+        return rejected(
+          `Revert failed (exit ${res.code}) for ${p.dest}: ${detail}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`,
+        );
+      }
+      moved.push(p);
+    }
+  } catch (e) {
+    const rollbackFailed = await rollbackMoved(rc, moved, ref);
+    return rejected(`Revert failed: ${String(e)}${rollbackFailed ? "; some parts could not be rolled back" : "; all moved parts were rolled back"}`);
   }
-  await store.run("UPDATE archives SET retry=TRUE WHERE id=?", [id]);
-  await setArchiveStatus(id, "queued", null);
+  try {
+    await store.run("UPDATE archives SET retry=TRUE WHERE id=? AND status='failed'", [id]);
+    await setArchiveStatus(id, "queued", null);
+  } catch (e) {
+    return rejected(`Revert moved files but could not update the database: ${String(e)}`);
+  }
   return { kind: "reverted" };
+}
+
+async function rollbackMoved(
+  rc: Rclone,
+  moved: { src: string; dest: string }[],
+  ref: { scope: "archive"; refId: number; kind: "extract" },
+): Promise<boolean> {
+  let rollbackFailed = false;
+  for (const done of [...moved].reverse()) {
+    try {
+      const back = await rc.moveToPath(done.dest, done.src, ref);
+      if (back.code !== 0) rollbackFailed = true;
+    } catch {
+      rollbackFailed = true;
+    }
+  }
+  return rollbackFailed;
 }
 
 /** Queue a revert while a run is active. At most one pending revert per archive. */
@@ -926,6 +946,7 @@ async function settleArchiveIfInCategory(
     }
   }
   await setArchiveStatus(archiveId, "done", null);
+  await store.run("UPDATE archives SET retry=FALSE WHERE id=?", [archiveId]);
   await insertLogLines(
     { scope: "archive", refId: archiveId, kind: "extract" },
     [logLine],

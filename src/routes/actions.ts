@@ -11,6 +11,7 @@ import {
   queuePasswordMove,
   performRevert,
   queueRevert,
+  type RevertResult,
   parseConcurrency,
   max_concurrency,
   clampConcurrency,
@@ -660,6 +661,14 @@ function revertResponse(c: Context, message: string, kind: "ok" | "err" = "ok"):
   return c.html("", 200, toastTriggerHeaders(message, kind));
 }
 
+async function safePerformRevert(id: number): Promise<RevertResult> {
+  try {
+    return await performRevert(id);
+  } catch (e) {
+    return { kind: "rejected", message: `Revert failed: ${String(e)}`, level: "err" };
+  }
+}
+
 /** Move a failed archive back to its original location (rclone moveto). */
 async function revertArchive(c: Context): Promise<Response> {
   const id = Number(c.req.param("id"));
@@ -668,7 +677,7 @@ async function revertArchive(c: Context): Promise<Response> {
     if (!queueRevert(id)) return revertResponse(c, "A revert for this archive is already queued.", "err");
     return revertResponse(c, "Queued. The archive will move back when the current archive finishes.");
   }
-  const result = await performRevert(id);
+  const result = await safePerformRevert(id);
   if (result.kind === "rejected") {
     await logRevertRejection(id, result.message);
     return revertResponse(c, result.message, result.level);
@@ -693,14 +702,16 @@ actions.post("/run/revert-all", async (c) => {
       else rejected++;
       continue;
     }
-    const result = await performRevert(id);
+    const result = await safePerformRevert(id);
     if (result.kind === "reverted") reverted++;
     else {
       rejected++;
       await logRevertRejection(id, result.message);
     }
   }
-  const message = `${reverted} archive(s) reverted${rejected ? `, ${rejected} rejected` : ""}.`;
+  const message = engineState.running
+    ? `${reverted} archive(s) queued for revert${rejected ? `, ${rejected} rejected` : ""}.`
+    : `${reverted} archive(s) reverted${rejected ? `, ${rejected} rejected` : ""}.`;
   return revertResponse(c, message, reverted ? "ok" : "err");
 });
 
