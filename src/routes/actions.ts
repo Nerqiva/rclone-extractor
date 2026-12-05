@@ -5,6 +5,7 @@ import {
   runEngine,
   stopEngine,
   forceStopEngine,
+  setConcurrency,
   requestSkipArchive,
   setQueuedSkip,
   performPasswordMove,
@@ -494,7 +495,7 @@ actions.post("/config", async (c) => {
     await setSetting("concurrency", concurrencyStored);
     // Apply the new concurrency immediately if a run is in progress
     if (engineState.running) {
-      engineState.concurrency = clampConcurrency(concurrencyStored);
+      setConcurrency(clampConcurrency(concurrencyStored));
     }
   }
   if (cooldownStored !== undefined) {

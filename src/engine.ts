@@ -169,9 +169,33 @@ export const engineState = {
   jobs: new Map<number, JobState>(),
   activeIds: new Set<number>(),
   concurrency: 1,
+  concurrencySignal: Promise.resolve() as Promise<void>,
+  signalConcurrency: () => {},
   jobSignal: Promise.resolve() as Promise<void>,
   signalJobs: () => {},
 };
+
+let resizeWorkers: () => void = () => {};
+
+function resetConcurrencySignal(): void {
+  let resolve!: () => void;
+  engineState.concurrencySignal = new Promise<void>((done) => { resolve = done; });
+  engineState.signalConcurrency = () => {
+    resetConcurrencySignal();
+    resolve();
+  };
+}
+
+function setWorkerResizer(resize: () => void): void {
+  resizeWorkers = resize;
+}
+
+export function setConcurrency(concurrency: number): void {
+  if (engineState.concurrency === concurrency) return;
+  engineState.concurrency = concurrency;
+  engineState.signalConcurrency();
+  resizeWorkers();
+}
 
 function resetJobSignal(): void {
   let resolve!: () => void;
@@ -514,6 +538,7 @@ export async function drainDeferredReverts(): Promise<void> {
 
 function requestCancel(): void {
   engineState.stopRequested = true;
+  engineState.signalJobs();
   void setSetting("cancel", "1").catch((e) =>
     console.warn("could not persist cancel flag:", String(e)),
   );
@@ -561,6 +586,7 @@ export function setQueuedSkip(id: number, skipped: boolean): boolean {
   const job = engineState.jobs.get(id);
   if (!job || job.status !== "queued") return false;
   job.queueSkipped = skipped;
+  engineState.signalJobs();
   return true;
 }
 
@@ -1140,9 +1166,11 @@ async function runEngineBody(): Promise<void> {
   engineState.deferredReverts = [];
   engineState.currentScanRoot = "";
   engineState.jobs = new Map();
+  resetConcurrencySignal();
   resetJobSignal();
   engineState.activeIds = new Set();
   engineState.concurrency = 1;
+  resizeWorkers = () => {};
 
   // One settings read at run start. Everything the engine consumes is pinned
   // to this snapshot; a config edit during the run applies from the next run.
@@ -2022,7 +2050,28 @@ async function runEngineBody(): Promise<void> {
       }
     };
 
-    const workers = Array.from({ length: engineState.concurrency }, async () => {
+    type WorkerSlot = { promise: Promise<void> };
+    const workers = new Set<WorkerSlot>();
+    let workersToRetire = 0;
+    let remainingJobs = engineState.jobs.size;
+
+    let addWorker!: () => void;
+    let runWorker!: () => Promise<void>;
+
+    const adjustWorkers = () => {
+      if (engineState.stopRequested || engineState.forceStop) {
+        workersToRetire = workers.size;
+        engineState.signalConcurrency();
+        return;
+      }
+      const target = engineState.concurrency;
+      const desired = Math.min(target, remainingJobs);
+      workersToRetire = Math.max(0, workers.size - desired);
+      while (workers.size < desired) addWorker();
+      if (workersToRetire > 0) engineState.signalConcurrency();
+    };
+
+    runWorker = async () => {
       const { rc, inspect } = await makeRunners();
       while (true) {
         if (
@@ -2032,14 +2081,21 @@ async function runEngineBody(): Promise<void> {
         ) {
           break;
         }
-        await applyPendingReviewDecisions();
-        let job = claimNext();
-        if (!job) {
-          const signal = engineState.jobSignal;
-          await Promise.race([signal, new Promise<void>((resolve) => setTimeout(resolve, 750))]);
-          job = claimNext();
-          if (!job) break;
+        if (workersToRetire > 0) {
+          workersToRetire--;
+          break;
         }
+        await applyPendingReviewDecisions();
+        const nextJob = claimNext();
+        if (!nextJob) {
+          if (remainingJobs === 0) break;
+          await Promise.race([
+            engineState.jobSignal.then(() => "jobs" as const),
+            engineState.concurrencySignal.then(() => "concurrency" as const),
+          ]);
+          continue;
+        }
+        const job = nextJob;
         // Clear-queues maintenance may have removed this row while the run was
         // in flight. Treat it as terminal and move to the next queued archive.
         const current = await store.get1<{ status: string }>(
@@ -2049,6 +2105,8 @@ async function runEngineBody(): Promise<void> {
         if (!current || current.status !== "queued") {
           logger.info(`skipping ${job.rel} (queue cleared)`);
           job.status = "skipped";
+          remainingJobs--;
+          adjustWorkers();
           continue;
         }
         job.phase = "";
@@ -2059,17 +2117,35 @@ async function runEngineBody(): Promise<void> {
         refreshPrimaryMirror();
         try {
           await processArchive(job, rc, inspect);
-          engineState.signalJobs();
         } finally {
           engineState.activeIds.delete(job.id);
           rc.setProcOwner(null);
           refreshPrimaryMirror();
           await drainOnce();
           await drainRevertOnce();
+          remainingJobs--;
+          engineState.signalJobs();
+          adjustWorkers();
         }
       }
-    });
-    await Promise.all(workers);
+    };
+
+    addWorker = () => {
+      const slot: WorkerSlot = { promise: Promise.resolve() };
+      workers.add(slot);
+      slot.promise = runWorker().finally(() => {
+        workers.delete(slot);
+        adjustWorkers();
+      });
+      void slot.promise.catch(() => {});
+    };
+
+    setWorkerResizer(adjustWorkers);
+    adjustWorkers();
+    while (workers.size > 0) {
+      await Promise.race([...workers].map((worker) => worker.promise));
+    }
+    setWorkerResizer(() => {});
 
     // A move accepted after the last per-archive drain (or with no archives
     // at all) would otherwise be lost when this run finalizes.
@@ -2137,6 +2213,7 @@ async function runEngineBody(): Promise<void> {
       deleteRunConfSnapshot(runConf);
     }
     engineState.running = false;
+    resizeWorkers = () => {};
     engineState.starting = false;
     engineState.currentCommand = "";
     engineState.activity = "";
