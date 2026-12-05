@@ -26,6 +26,7 @@ import {
 import {
   app_dir_setting_key,
   parseAppDir,
+  appDirFull,
   appDirRel,
   isAppDirPath,
   categoryPath,
@@ -52,6 +53,7 @@ import {
 import {
   tmpRootPath,
   tmpExtractedDataDir,
+  extracted_data_dir,
   tmpTopSegment,
   isTmpDirPath,
 } from "./tmpdir";
@@ -625,6 +627,57 @@ function isMissingArchiveSource(outcome: Outcome): boolean {
   );
 }
 
+// A duplicate directory makes an otherwise valid path read as missing. Dedupe
+// is best effort: a backend without duplicate names simply reports no work.
+async function dedupeDirs(
+  rc: Rclone,
+  paths: (string | null | undefined)[],
+  ref?: RcloneRef,
+): Promise<void> {
+  for (const path of paths) {
+    if (!path) continue;
+    try {
+      const out = await rc.dedupeNewest(path, ref);
+      if (out.code !== 0) {
+        console.warn(`dedupe failed for ${path}: ${out.stderr.trim() || `exit ${out.code}`}`);
+      }
+    } catch (e) {
+      console.warn(`dedupe failed for ${path}: ${String(e)}`);
+    }
+  }
+}
+
+async function dedupeTmp(
+  rc: Rclone,
+  tmpRoot: string,
+  tmp: string,
+  ref?: RcloneRef,
+): Promise<void> {
+  await dedupeDirs(rc, [tmpRoot, `${tmpRoot}/${extracted_data_dir}`, tmp], ref);
+}
+
+async function dedupeCategory(
+  rc: Rclone,
+  spec: AppDirSpec,
+  category: Category,
+  rels: string[],
+  ref?: RcloneRef,
+): Promise<void> {
+  const app = appDirFull(spec);
+  const base = `${app}/${category}`;
+  const parents = [...new Set(rels.map(dirOfRel).filter(Boolean))];
+  await dedupeDirs(rc, [app, base, ...parents.map((p) => `${base}/${p}`)], ref);
+}
+
+async function dedupeSourceDirs(
+  rc: Rclone,
+  rels: string[],
+  ref?: RcloneRef,
+): Promise<void> {
+  const parents = [...new Set(rels.map(dirOfRel).filter(Boolean))];
+  await dedupeDirs(rc, parents.map((p) => `${rc.root}/${p}`), ref);
+}
+
 async function moveRelsToCategory(
   rc: Rclone,
   spec: AppDirSpec,
@@ -634,6 +687,8 @@ async function moveRelsToCategory(
   onStats?: (stats: ExtractStats) => void,
 ): Promise<CategoryMove> {
   const sources = rels.map((rel) => `${rc.root}/${rel}`);
+  await dedupeSourceDirs(rc, rels, ref);
+  await dedupeCategory(rc, spec, category, rels, ref);
   for (let i = 0; i < rels.length; i++) {
     const rel = rels[i];
     if (!isSafeRel(rel)) {
@@ -656,6 +711,10 @@ async function moveRelsToCategory(
     }
   }
   const moved = await rc.moveToCategory(rels, spec, category, ref, onStats);
+  if (moved.code === 0) {
+    await dedupeCategory(rc, spec, category, rels, ref);
+    await dedupeSourceDirs(rc, rels, ref);
+  }
   return { ...moved, sourceMissing: moved.code === 3 || moved.code === 4 };
 }
 
@@ -687,6 +746,7 @@ export async function applyPendingReviewDecisions(): Promise<number> {
       const rels = [rel, ...parseArchiveParts(row.parts)];
       if (row.review_decision === "accept") {
         const dataPath = String(row.review_data_path ?? "");
+        await dedupeTmp(rc, tmpRoot, dataPath, ref);
         let promotedTmp = false;
         if (dataPath && (await rc.existsFullPath(dataPath)) === true) {
           const promoted = await rc.promote(rel, dataPath, ref, tmpTop);
@@ -972,6 +1032,7 @@ async function settleArchiveIfInCategory(
   logLine: string,
 ): Promise<boolean> {
   if (rels.length === 0) return false;
+  await dedupeCategory(rc, spec, category, rels);
   for (const rel of rels) {
     if (!isSafeRel(rel)) return false;
     try {
@@ -1795,6 +1856,7 @@ async function runEngineBody(): Promise<void> {
 
       try {
         if (job.priority) {
+          await dedupeSourceDirs(rc, [rel, ...job.parts], ref);
           const source = `${rc.root}/${rel}`;
           if ((await rc.existsFullPath(source)) !== true) {
             await finalizeFailed("failed_archives/other", "source_missing", `reverted archive source is missing: ${rel}`);
@@ -1808,6 +1870,7 @@ async function runEngineBody(): Promise<void> {
           }
         }
         setStage("Extracting");
+        await dedupeTmp(rc, tmpRoot, tmp, ref);
         const runPartialInspection = async () => {
           if (extractionDone || partialVerdict || job.skipArchive) return;
           setStage("Inspecting extracted files");
@@ -1959,11 +2022,13 @@ async function runEngineBody(): Promise<void> {
             const treeRel = parent ? `${parent}/${stem(baseName)}` : stem(baseName);
             job.category = category;
             setStage(movingToCategoryPhase(category));
+            await dedupeCategory(rc, appSpec, category, [treeRel], ref);
             await rc.moveToPath(tmp, categoryPath(appSpec, category, treeRel), ref);
             setStage("");
             await finalizeSkip(postSkip, `extracted tree: ${describeArchiveStats(exStats)}`);
           } else {
             setStage("Moving to destination");
+            await dedupeTmp(rc, tmpRoot, tmp, ref);
             const promoted = await withRetries(
               job,
               policy,
@@ -1979,6 +2044,7 @@ async function runEngineBody(): Promise<void> {
                 `$ ${promoted.command}`,
               );
             } else {
+              await dedupeSourceDirs(rc, [rel], ref);
               await finalizeDone("complete_extraction");
             }
           }

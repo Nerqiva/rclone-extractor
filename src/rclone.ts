@@ -975,6 +975,11 @@ export class Rclone {
     return this.run(["purge", this.fullPath(tmp)], ref, this.extraArgs("purge"));
   }
 
+  /** Merge duplicate entries in one directory (dedupe does not recurse). */
+  async dedupeNewest(path: string, ref?: RcloneRef): Promise<Outcome> {
+    return this.run(["dedupe", "newest", this.fullPath(path)], ref);
+  }
+
   /** Recursively delete a tree. */
   async purge(path: string, ref?: RcloneRef): Promise<Outcome> {
     return this.run(["purge", this.fullPath(path)], ref, this.extraArgs("purge"));

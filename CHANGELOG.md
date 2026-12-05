@@ -66,6 +66,13 @@ to `main`.
   on the next run without a new listing; explicitly retried archives are not
   filtered. A file already queued keeps its type regardless of later changes.
 
+### Fixed
+- **Duplicate directories no longer read as missing sources.** The app runs
+  `dedupe newest` on the temp root, the per-archive temp tree, the app
+  directory, category and parent directories, and the scan-root parent before
+  extracting, promoting, and moving archives into a category. A failed dedupe
+  is best effort and does not fail the archive.
+
 ### Changed
 - **Configuration page regrouped.** Related options are grouped together:
   Connection, Extra flags, Selection (incl. Archive types, size limits, sort),
