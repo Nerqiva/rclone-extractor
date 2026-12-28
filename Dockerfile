@@ -1,4 +1,4 @@
-FROM oven/bun:1.4-slim
+FROM oven/bun:1.5-slim
 # RcloneX is the only runtime binary. The entrypoint refreshes it at startup.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl unzip tar gzip tzdata \
